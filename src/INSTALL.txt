@@ -1,12 +1,12 @@
-arrowmods 1.0 - mod loader for Logic Arrows (works green arrows + Lua/JavaScript mods)
+arrowmods 2.3 - mod loader for Logic Arrows (Lua, JavaScript and Python mods; native plugins opt-in)
 
 WINDOWS
   1. In Steam: right-click Logic Arrows > Manage > Browse local files.
   2. Copy dwmapi.dll and the mods folder into that folder, next to "Logic Arrows.exe".
-     (This replaces the older green-arrows dwmapi.dll.)
+     (This replaces any older arrowmods / green-arrows dwmapi.dll.)
   3. Start the game normally; no launch option needed.
   4. arrowmods.log appears in the same folder. "ready: tracking ok, ticks ok, toolbar ok"
-     means it's working. Green arrows are in their own toolbar row, mod arrows in the row after.
+     means it's working. Green arrows come from the bundled greenarrows mod (F8/F9 toolbar rows).
 
 LINUX / STEAM DECK, running the Windows version through Proton
   Same files as Windows, plus this launch option (Properties > General > Launch Options):
@@ -23,6 +23,13 @@ TROUBLESHOOTING
   "game build not recognised" -> the game updated; arrowmods needs updating. Nothing is changed.
   Detailed log: create a file arrowmods.debug next to the DLL containing the digit 2. The log then
   records every green/mod arrow action with its tick number, which helps pin down timing bugs.
+
+SECURITY
+  Mods run sandboxed: Lua gets no file or OS access, Python's os/io/import are removed, and
+  sprites must stay inside the mod's own folder. Native plugins (plugin.dll / plugin.so) run with
+  full privileges, so they only load if the mod's name is listed in arrowmods-trust.txt next to
+  the mods folder. Only trust plugins you have read or built yourself.
+  Only 2.3 is supported; earlier releases lack these protections.
 
 WRITING MODS
   See mods/README.md. Examples: mods/example_lua (Lua) and mods/example_js (JavaScript).
