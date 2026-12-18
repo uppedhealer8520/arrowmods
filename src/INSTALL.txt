@@ -12,9 +12,11 @@ LINUX / STEAM DECK, running the Windows version through Proton
   Same files as Windows, plus this launch option (Properties > General > Launch Options):
       WINEDLLOVERRIDES="dwmapi=n,b" %command%
 
-LINUX, native version
-  Put arrowmods.so and the mods folder in the game folder and use the launch option:
+LINUX, native version  (arrowmods.so)  -- THE LAUNCH OPTION IS REQUIRED
+  1. Put arrowmods.so and the mods folder in the game folder, next to the game executable.
+  2. In Steam: right-click Logic Arrows > Properties > General > Launch Options, and enter exactly:
       LD_PRELOAD="$PWD/arrowmods.so:$LD_PRELOAD" %command%
+  Without that line the .so is never loaded and the game runs unmodded.
 
 TROUBLESHOOTING
   No arrowmods.log at all   -> the DLL wasn't loaded: check it's next to the exe, named exactly
