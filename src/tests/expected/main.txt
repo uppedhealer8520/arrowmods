@@ -1,0 +1,70 @@
+== green rotator, 1-tick pulse
+t0   | (0,0) t1  r1 s0 e0   | (1,0) t38 r1 s0 e0   | (2,0) t1  r0 s0 e0  
+t1   | (0,0) t1  r1 s0 e0   | (1,0) t38 r1 s0 e0   | (2,0) t1  r0 s0 e0  
+t2   | (0,0) t1  r1 s1 e0   | (1,0) t38 r1 s0 e0   | (2,0) t1  r0 s0 e0  
+t3   | (0,0) t1  r1 s0 e0   | (1,0) t38 r1 s4 e0   | (2,0) t1  r1 s0 e0  
+t4   | (0,0) t1  r1 s0 e0   | (1,0) t38 r1 s0 e0   | (2,0) t1  r1 s0 e0  
+t5   | (0,0) t1  r1 s0 e0   | (1,0) t38 r1 s0 e0   | (2,0) t1  r1 s0 e0  
+== green swapper, 1-tick pulse
+t0   | (21,-1) t1  r2 s0 e0   | (21,0) t37 r1 s0 e0   | (20,0) --             | (22,0) t1  r0 s0 e0  
+t1   | (21,-1) t1  r2 s0 e0   | (21,0) t37 r1 s0 e0   | (20,0) --             | (22,0) t1  r0 s0 e0  
+t2   | (21,-1) t1  r2 s1 e0   | (21,0) t37 r1 s0 e0   | (20,0) --             | (22,0) t1  r0 s0 e0  
+t3   | (21,-1) t1  r2 s0 e0   | (21,0) t37 r1 s4 e0   | (20,0) t1  r0 s0 e0   | (22,0) --            
+t4   | (21,-1) t1  r2 s0 e0   | (21,0) t37 r1 s0 e0   | (20,0) t1  r0 s0 e0   | (22,0) --            
+t5   | (21,-1) t1  r2 s0 e0   | (21,0) t37 r1 s0 e0   | (20,0) t1  r0 s0 e0   | (22,0) --            
+== lua splitter, 1-tick pulse (sides should light one tick after it glows)
+t0   | (40,1) t1  r0 s0 e0   | (40,0) t42 r0 s0 e0   | (39,0) t1  r3 s0 e0   | (41,0) t1  r1 s0 e0  
+t1   | (40,1) t1  r0 s0 e0   | (40,0) t42 r0 s0 e0   | (39,0) t1  r3 s0 e0   | (41,0) t1  r1 s0 e0  
+t2   | (40,1) t1  r0 s1 e0   | (40,0) t42 r0 s0 e0   | (39,0) t1  r3 s0 e0   | (41,0) t1  r1 s0 e0  
+t3   | (40,1) t1  r0 s0 e0   | (40,0) t42 r0 s4 e0   | (39,0) t1  r3 s0 e0   | (41,0) t1  r1 s0 e0  
+t4   | (40,1) t1  r0 s0 e0   | (40,0) t42 r0 s0 e0   | (39,0) t1  r3 s1 e0   | (41,0) t1  r1 s1 e0  
+t5   | (40,1) t1  r0 s0 e0   | (40,0) t42 r0 s0 e0   | (39,0) t1  r3 s0 e0   | (41,0) t1  r1 s0 e0  
+t6   | (40,1) t1  r0 s0 e0   | (40,0) t42 r0 s0 e0   | (39,0) t1  r3 s0 e0   | (41,0) t1  r1 s0 e0  
+== js counter, powered ticks 3..12 (pulse forward every 4th)
+t0   | (60,0) t1  r1 s0 e0   | (61,0) t43 r1 s0 e0   | (62,0) t1  r1 s0 e0  
+t1   | (60,0) t1  r1 s0 e0   | (61,0) t43 r1 s0 e0   | (62,0) t1  r1 s0 e0  
+t2   | (60,0) t1  r1 s1 e0   | (61,0) t43 r1 s0 e0   | (62,0) t1  r1 s0 e0  
+t3   | (60,0) t1  r1 s1 e0   | (61,0) t43 r1 s4 e1   | (62,0) t1  r1 s0 e0  
+t4   | (60,0) t1  r1 s1 e0   | (61,0) t43 r1 s4 e2   | (62,0) t1  r1 s0 e0  
+t5   | (60,0) t1  r1 s1 e0   | (61,0) t43 r1 s4 e3   | (62,0) t1  r1 s0 e0  
+t6   | (60,0) t1  r1 s1 e0   | (61,0) t43 r1 s4 e0   | (62,0) t1  r1 s0 e0  
+t7   | (60,0) t1  r1 s1 e0   | (61,0) t43 r1 s4 e1   | (62,0) t1  r1 s1 e0  
+t8   | (60,0) t1  r1 s1 e0   | (61,0) t43 r1 s4 e2   | (62,0) t1  r1 s0 e0  
+t9   | (60,0) t1  r1 s1 e0   | (61,0) t43 r1 s4 e3   | (62,0) t1  r1 s0 e0  
+t10  | (60,0) t1  r1 s1 e0   | (61,0) t43 r1 s4 e0   | (62,0) t1  r1 s0 e0  
+t11  | (60,0) t1  r1 s1 e0   | (61,0) t43 r1 s4 e1   | (62,0) t1  r1 s1 e0  
+t12  | (60,0) t1  r1 s0 e0   | (61,0) t43 r1 s4 e2   | (62,0) t1  r1 s0 e0  
+t13  | (60,0) t1  r1 s0 e0   | (61,0) t43 r1 s0 e2   | (62,0) t1  r1 s0 e0  
+t14  | (60,0) t1  r1 s0 e0   | (61,0) t43 r1 s0 e2   | (62,0) t1  r1 s0 e0  
+== splitter -> rotator (rotator powered the tick after the splitter)
+t0   | (80,1) t1  r0 s0 e0   | (80,0) t42 r0 s0 e0   | (81,0) t38 r1 s0 e0   | (82,0) t1  r0 s0 e0  
+t1   | (80,1) t1  r0 s0 e0   | (80,0) t42 r0 s0 e0   | (81,0) t38 r1 s0 e0   | (82,0) t1  r0 s0 e0  
+t2   | (80,1) t1  r0 s1 e0   | (80,0) t42 r0 s0 e0   | (81,0) t38 r1 s0 e0   | (82,0) t1  r0 s0 e0  
+t3   | (80,1) t1  r0 s0 e0   | (80,0) t42 r0 s4 e0   | (81,0) t38 r1 s0 e0   | (82,0) t1  r0 s0 e0  
+t4   | (80,1) t1  r0 s0 e0   | (80,0) t42 r0 s0 e0   | (81,0) t38 r1 s4 e0   | (82,0) t1  r1 s0 e0  
+t5   | (80,1) t1  r0 s0 e0   | (80,0) t42 r0 s0 e0   | (81,0) t38 r1 s0 e0   | (82,0) t1  r1 s0 e0  
+t6   | (80,1) t1  r0 s0 e0   | (80,0) t42 r0 s0 e0   | (81,0) t38 r1 s0 e0   | (82,0) t1  r1 s0 e0  
+== type 9 -> rotator
+t0   | (200,200) t9  r1 s1 e0   | (201,200) t38 r1 s0 e0   | (202,200) t1  r0 s0 e0  
+t1   | (200,200) t9  r1 s2 e0   | (201,200) t38 r1 s4 e0   | (202,200) t1  r1 s0 e0  
+t2   | (200,200) t9  r1 s2 e0   | (201,200) t38 r1 s0 e0   | (202,200) t1  r1 s0 e0  
+t3   | (200,200) t9  r1 s2 e0   | (201,200) t38 r1 s0 e0   | (202,200) t1  r1 s0 e0  
+t4   | (200,200) t9  r1 s2 e0   | (201,200) t38 r1 s0 e0   | (202,200) t1  r1 s0 e0  
+t5   | (200,200) t9  r1 s2 e0   | (201,200) t38 r1 s0 e0   | (202,200) t1  r1 s0 e0  
+== type 9 -> mirror (mirror facing right, arrow in front facing up)
+t0   | (210,200) t9  r1 s1 e0   | (211,200) t39 r1 s0 e0   | (212,200) t1  r0 s0 e0  
+t1   | (210,200) t9  r1 s2 e0   | (211,200) t39 r1 s4 e0   | (212,200) t1  r2 s0 e0  
+t2   | (210,200) t9  r1 s2 e0   | (211,200) t39 r1 s0 e0   | (212,200) t1  r2 s0 e0  
+t3   | (210,200) t9  r1 s2 e0   | (211,200) t39 r1 s0 e0   | (212,200) t1  r2 s0 e0  
+t4   | (210,200) t9  r1 s2 e0   | (211,200) t39 r1 s0 e0   | (212,200) t1  r2 s0 e0  
+t5   | (210,200) t9  r1 s2 e0   | (211,200) t39 r1 s0 e0   | (212,200) t1  r2 s0 e0  
+== type 9 -> swap
+t0   | (231,199) t9  r2 s1 e0   | (231,200) t37 r1 s0 e0   | (232,200) t1  r0 s0 e0   | (230,200) t1  r1 s0 e0  
+t1   | (231,199) t9  r2 s2 e0   | (231,200) t37 r1 s4 e0   | (232,200) t1  r1 s0 e0   | (230,200) t1  r0 s0 e0  
+t2   | (231,199) t9  r2 s2 e0   | (231,200) t37 r1 s0 e0   | (232,200) t1  r1 s0 e0   | (230,200) t1  r0 s0 e0  
+t3   | (231,199) t9  r2 s2 e0   | (231,200) t37 r1 s0 e0   | (232,200) t1  r1 s0 e0   | (230,200) t1  r0 s0 e0  
+t4   | (231,199) t9  r2 s2 e0   | (231,200) t37 r1 s0 e0   | (232,200) t1  r1 s0 e0   | (230,200) t1  r0 s0 e0  
+t5   | (231,199) t9  r2 s2 e0   | (231,200) t37 r1 s0 e0   | (232,200) t1  r1 s0 e0   | (230,200) t1  r0 s0 e0  
+== sprites: atlas 2048x2048, 2 of 2 mod sprites present
+== atlas cells 44..63 with a picture: 20 of 20; renderer patched: yes
+== toolbar rows after adding twice: [1,2] [32,36,37,38,39] [40,41] [42,43]

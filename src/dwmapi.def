@@ -1,0 +1,115 @@
+LIBRARY dwmapi
+EXPORTS
+    DwmpDxGetWindowSharedSurface=dwm_stub_0 @100
+    DwmpDxUpdateWindowSharedSurface=dwm_stub_1 @101
+    DwmEnableComposition=dwm_stub_2 @102
+    dwm_stub_3 @103 NONAME
+    dwm_stub_4 @104 NONAME
+    dwm_stub_5 @105 NONAME
+    dwm_stub_6 @106 NONAME
+    dwm_stub_7 @107 NONAME
+    dwm_stub_8 @108 NONAME
+    dwm_stub_9 @109 NONAME
+    dwm_stub_10 @110 NONAME
+    DllCanUnloadNow=dwm_stub_11 @111
+    dwm_stub_12 @112 NONAME
+    dwm_stub_13 @113 NONAME
+    dwm_stub_14 @114 NONAME
+    DllGetClassObject=dwm_stub_15 @115
+    DwmAttachMilContent=dwm_stub_16 @116
+    DwmDefWindowProc=dwm_stub_17 @117
+    DwmDetachMilContent=dwm_stub_18 @118
+    DwmEnableBlurBehindWindow=dwm_stub_19 @119
+    DwmEnableMMCSS=dwm_stub_20 @120
+    DwmExtendFrameIntoClientArea=dwm_stub_21 @121
+    DwmFlush=dwm_stub_22 @122
+    DwmGetColorizationColor=dwm_stub_23 @123
+    dwm_stub_24 @124 NONAME
+    DwmGetCompositionTimingInfo=dwm_stub_25 @125
+    DwmGetGraphicsStreamClient=dwm_stub_26 @126
+    DwmpGetColorizationParameters=dwm_stub_27 @127
+    DwmpDxgiIsThreadDesktopComposited=dwm_stub_28 @128
+    DwmGetGraphicsStreamTransformHint=dwm_stub_29 @129
+    DwmGetTransportAttributes=dwm_stub_30 @130
+    DwmpSetColorizationParameters=dwm_stub_31 @131
+    dwm_stub_32 @132 NONAME
+    DwmGetUnmetTabRequirements=dwm_stub_33 @133
+    DwmGetWindowAttribute=dwm_stub_34 @134
+    DwmpRenderFlick=dwm_stub_35 @135
+    DwmpAllocateSecurityDescriptor=dwm_stub_36 @136
+    DwmpFreeSecurityDescriptor=dwm_stub_37 @137
+    dwm_stub_38 @138 NONAME
+    dwm_stub_39 @139 NONAME
+    dwm_stub_40 @140 NONAME
+    dwm_stub_41 @141 NONAME
+    dwm_stub_42 @142 NONAME
+    DwmpEnableDDASupport=dwm_stub_43 @143
+    dwm_stub_44 @144 NONAME
+    dwm_stub_45 @145 NONAME
+    DwmInvalidateIconicBitmaps=dwm_stub_46 @146
+    dwm_stub_47 @147 NONAME
+    dwm_stub_48 @148 NONAME
+    DwmIsCompositionEnabled=dwm_stub_49 @149
+    dwm_stub_50 @150 NONAME
+    dwm_stub_51 @151 NONAME
+    dwm_stub_52 @152 NONAME
+    dwm_stub_53 @153 NONAME
+    dwm_stub_54 @154 NONAME
+    dwm_stub_55 @155 NONAME
+    DwmTetherTextContact=dwm_stub_56 @156
+    dwm_stub_57 @157 NONAME
+    dwm_stub_58 @158 NONAME
+    dwm_stub_59 @159 NONAME
+    dwm_stub_60 @160 NONAME
+    dwm_stub_61 @161 NONAME
+    dwm_stub_62 @162 NONAME
+    dwm_stub_63 @163 NONAME
+    dwm_stub_64 @164 NONAME
+    dwm_stub_65 @165 NONAME
+    dwm_stub_66 @166 NONAME
+    dwm_stub_67 @167 NONAME
+    dwm_stub_68 @168 NONAME
+    dwm_stub_69 @169 NONAME
+    dwm_stub_70 @170 NONAME
+    dwm_stub_71 @171 NONAME
+    dwm_stub_72 @172 NONAME
+    dwm_stub_73 @173 NONAME
+    dwm_stub_74 @174 NONAME
+    dwm_stub_75 @175 NONAME
+    dwm_stub_76 @176 NONAME
+    dwm_stub_77 @177 NONAME
+    dwm_stub_78 @178 NONAME
+    dwm_stub_79 @179 NONAME
+    dwm_stub_80 @180 NONAME
+    dwm_stub_81 @181 NONAME
+    dwm_stub_82 @182 NONAME
+    DwmpUpdateProxyWindowForCapture=dwm_stub_83 @183
+    dwm_stub_84 @184 NONAME
+    dwm_stub_85 @185 NONAME
+    dwm_stub_86 @186 NONAME
+    dwm_stub_87 @187 NONAME
+    dwm_stub_88 @188 NONAME
+    dwm_stub_89 @189 NONAME
+    dwm_stub_90 @190 NONAME
+    dwm_stub_91 @191 NONAME
+    dwm_stub_92 @192 NONAME
+    dwm_stub_93 @193 NONAME
+    dwm_stub_94 @194 NONAME
+    dwm_stub_95 @195 NONAME
+    dwm_stub_96 @196 NONAME
+    dwm_stub_97 @197 NONAME
+    dwm_stub_98 @198 NONAME
+    DwmModifyPreviousDxFrameDuration=dwm_stub_99 @199
+    DwmQueryThumbnailSourceSize=dwm_stub_100 @200
+    DwmRegisterThumbnail=dwm_stub_101 @201
+    DwmRenderGesture=dwm_stub_102 @202
+    DwmSetDxFrameDuration=dwm_stub_103 @203
+    DwmSetIconicLivePreviewBitmap=dwm_stub_104 @204
+    DwmSetIconicThumbnail=dwm_stub_105 @205
+    DwmSetPresentParameters=dwm_stub_106 @206
+    DwmSetWindowAttribute=dwm_stub_107 @207
+    DwmShowContact=dwm_stub_108 @208
+    DwmTetherContact=dwm_stub_109 @209
+    DwmTransitionOwnedWindow=dwm_stub_110 @210
+    DwmUnregisterThumbnail=dwm_stub_111 @211
+    DwmUpdateThumbnailProperties=dwm_stub_112 @212

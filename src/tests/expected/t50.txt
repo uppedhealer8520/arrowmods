@@ -1,0 +1,10 @@
+t0:  (0,0) type 44 rot 1 sig 0  (2,0) type 50 rot 1 sig 0  (4,0) type 63 rot 1 sig 0
+t1:  (0,0) type 44 rot 1 sig 0  (2,0) type 50 rot 1 sig 0  (4,0) type 63 rot 1 sig 0
+t2:  (0,0) type 44 rot 1 sig 0  (2,0) type 50 rot 1 sig 0  (4,0) type 63 rot 1 sig 0
+t3:  (0,0) type 44 rot 1 sig 0  (2,0) type 50 rot 1 sig 0  (4,0) type 63 rot 1 sig 0
+t4:  (0,0) type 44 rot 1 sig 0  (2,0) type 50 rot 1 sig 0  (4,0) type 63 rot 1 sig 0
+saved: 2 chunks, 31 bytes (count field 0)
+loaded: (-1,0) type 1 rot 1
+loaded: (0,0) type 44 rot 1
+loaded: (2,0) type 50 rot 1
+loaded: (4,0) type 63 rot 1

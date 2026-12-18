@@ -1,0 +1,15 @@
+# build output (make in src/ rebuilds it)
+src/build/
+*.o
+*.log
+# release bundles and scratch images
+dist/
+png/
+# test/SDK plugin binaries, built by make
+src/tests/mods/e_native/plugin.so
+src/tests/mods/e_native/plugin.dll
+sdk/cpp/counter/plugin.so
+sdk/cpp/counter/plugin.dll
+# vendored tarball (the unpacked source is kept)
+third_party/*.tar.gz
+src/third_party/*.tar.gz

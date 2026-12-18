@@ -1,0 +1,333 @@
+// am_lua.c - Lua 5.4 bindings for arrowmods. One Lua state; each mod runs in its own environment
+// (globals it creates stay in the mod; standard library and `arrows` are shared).
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "am_api.h"
+#include "lua.h"
+#include "lauxlib.h"
+#include "lualib.h"
+
+static lua_State *L;
+static char cur_dir[4096];          // folder of the mod being loaded (sprite paths are relative to it)
+static int arrow_ref = LUA_NOREF;   // the table passed to tick callbacks (reused)
+
+#define MAX_ERRORS 10
+static int errors[4096];            // per callback ref: errors so far (disabled after MAX_ERRORS)
+
+static int checkint(lua_State *s, int i) { return (int)luaL_checkinteger(s, i); }
+static int optint(lua_State *s, int i, int d) { return (int)luaL_optinteger(s, i, d); }
+
+static void resolve(char *out, size_t n, const char *p) { am_mod_path(out, n, cur_dir, p); }
+
+// ---------------------------------------------------------------- load time
+static int read_targets(lua_State *s, int idx, int (*tg)[2]);
+// { colour = 0, targets = { {dx,dy}, ... } } at idx
+static int rules_from_table(lua_State *s, int type, int idx, char *err, size_t errn) {
+    lua_getfield(s, idx, "colour"); if (lua_isnil(s, -1)) { lua_pop(s, 1); lua_getfield(s, idx, "color"); }
+    int colour = (int)luaL_optinteger(s, -1, 0); lua_pop(s, 1);
+    lua_getfield(s, idx, "targets"); luaL_checktype(s, -1, LUA_TTABLE);
+    int tg[4][2]; int n = read_targets(s, lua_gettop(s), tg); lua_pop(s, 1);
+    return am_rules_set(type, colour, (const int (*)[2])tg, n, err, errn);
+}
+
+static AmCb fn_field(lua_State *s, int idx, const char *k) {
+    lua_getfield(s, idx, k);
+    if (lua_isfunction(s, -1)) return (AmCb){ AM_LUA, luaL_ref(s, LUA_REGISTRYINDEX), NULL, NULL };
+    lua_pop(s, 1);
+    return AM_NOCB;
+}
+// Strings read from the table stay alive in it while define runs (am_define copies them).
+static const char *str_field(lua_State *s, int idx, const char *k) {
+    lua_getfield(s, idx, k); const char *v = lua_isstring(s, -1) ? lua_tostring(s, -1) : NULL; lua_pop(s, 1); return v;
+}
+// arrows.define{ key = "name" | type = 1..43, name, desc, glow, toolbar, sprite, rules, tick, late } -> id
+static int l_define(lua_State *s) {
+    luaL_checktype(s, 1, LUA_TTABLE);
+    AmDef d = { 0, NULL, NULL, NULL, AM_GLOW_GREEN, 1, AM_NOCB, AM_NOCB };
+    lua_getfield(s, 1, "type");    d.type = (int)luaL_optinteger(s, -1, 0); lua_pop(s, 1);
+    d.key = str_field(s, 1, "key"); d.name = str_field(s, 1, "name"); d.desc = str_field(s, 1, "desc");
+    lua_getfield(s, 1, "glow");    if (lua_isnumber(s, -1)) d.glow = (int)lua_tointeger(s, -1);
+                                   else if (!lua_isnil(s, -1)) d.glow = lua_toboolean(s, -1) ? AM_GLOW_GREEN : 0;
+    lua_pop(s, 1);
+    lua_getfield(s, 1, "toolbar"); if (!lua_isnil(s, -1)) d.toolbar = lua_toboolean(s, -1); lua_pop(s, 1);
+    d.tick = fn_field(s, 1, "tick");
+    d.late = fn_field(s, 1, "late");
+    char err[256];
+    int id = am_define(&d, err, sizeof err);
+    if (!id) return luaL_error(s, "arrows.define: %s", err);
+    lua_getfield(s, 1, "sprite");
+    if (lua_isstring(s, -1)) {
+        char path[4096]; resolve(path, sizeof path, lua_tostring(s, -1));
+        if (!am_sprite(id, path, err, sizeof err)) return luaL_error(s, "arrows.define: sprite: %s", err);
+    }
+    lua_pop(s, 1);
+    lua_getfield(s, 1, "rules");
+    if (lua_istable(s, -1) && !rules_from_table(s, id, lua_gettop(s), err, sizeof err))
+        return luaL_error(s, "arrows.define: rules: %s", err);
+    lua_pop(s, 1);
+    lua_pushinteger(s, id);
+    return 1;
+}
+
+static int read_targets(lua_State *s, int idx, int (*tg)[2]) {
+    int n = (int)lua_rawlen(s, idx);
+    if (n > 4) luaL_error(s, "a send rule has at most 4 targets");
+    for (int i = 0; i < n; i++) {
+        lua_rawgeti(s, idx, i + 1);
+        luaL_checktype(s, -1, LUA_TTABLE);
+        lua_rawgeti(s, -1, 1); tg[i][0] = (int)luaL_checkinteger(s, -1); lua_pop(s, 1);
+        lua_rawgeti(s, -1, 2); tg[i][1] = (int)luaL_checkinteger(s, -1); lua_pop(s, 1);
+        lua_pop(s, 1);
+    }
+    return n;
+}
+// arrows.rules(type, { colour = 0, targets = { {0,-1}, ... } })   or arrows.rules(type, nil) to stop sending
+static int l_rules(lua_State *s) {
+    int type = checkint(s, 1);
+    char err[256];
+    if (lua_isnoneornil(s, 2)) { if (!am_rules_clear(type, err, sizeof err)) return luaL_error(s, "arrows.rules: %s", err); return 0; }
+    luaL_checktype(s, 2, LUA_TTABLE);
+    if (!rules_from_table(s, type, 2, err, sizeof err)) return luaL_error(s, "arrows.rules: %s", err);
+    return 0;
+}
+static int l_toolbar(lua_State *s) {
+    luaL_checktype(s, 1, LUA_TTABLE);
+    int n = (int)lua_rawlen(s, 1), t[16];
+    if (n < 1 || n > 16) return luaL_error(s, "arrows.toolbar: a row holds 1..16 arrows");
+    for (int i = 0; i < n; i++) { lua_rawgeti(s, 1, i + 1); t[i] = (int)luaL_checkinteger(s, -1); lua_pop(s, 1); }
+    char err[256];
+    if (!am_toolbar_group(t, n, err, sizeof err)) return luaL_error(s, "arrows.toolbar: %s", err);
+    return 0;
+}
+static int l_sprite(lua_State *s) {
+    int type = checkint(s, 1);
+    char path[4096], err[256]; resolve(path, sizeof path, luaL_checkstring(s, 2));
+    if (!am_sprite(type, path, err, sizeof err)) return luaL_error(s, "arrows.sprite: %s", err);
+    return 0;
+}
+static int l_on_tick(lua_State *s) {
+    luaL_checktype(s, 1, LUA_TFUNCTION);
+    lua_pushvalue(s, 1);
+    int ref = luaL_ref(s, LUA_REGISTRYINDEX);
+    if (!am_on_tick((AmCb){ AM_LUA, ref, NULL, NULL })) return luaL_error(s, "arrows.on_tick: only while the mod loads (max 64)");
+    return 0;
+}
+static int l_on_late(lua_State *s) {
+    luaL_checktype(s, 1, LUA_TFUNCTION);
+    lua_pushvalue(s, 1);
+    int ref = luaL_ref(s, LUA_REGISTRYINDEX);
+    if (!am_on_late((AmCb){ AM_LUA, ref, NULL, NULL })) return luaL_error(s, "arrows.on_late: only while the mod loads (max 64)");
+    return 0;
+}
+// arrows.type("mod:key") -> id or nil
+static int l_type(lua_State *s) {
+    int id = am_type_lookup(luaL_checkstring(s, 1));
+    if (id) lua_pushinteger(s, id); else lua_pushnil(s);
+    return 1;
+}
+
+// ---------------------------------------------------------------- map access
+static void need_cb(lua_State *s, const char *fn) {
+    if (!am_in_callback()) luaL_error(s, "arrows.%s: only inside a tick callback", fn);
+}
+static void push_cell(lua_State *s, const AmCell *c) {
+    lua_createtable(s, 0, 5);
+    lua_pushinteger(s, c->type);   lua_setfield(s, -2, "type");
+    lua_pushinteger(s, c->rot);    lua_setfield(s, -2, "rot");
+    lua_pushboolean(s, c->flip);   lua_setfield(s, -2, "flip");
+    lua_pushinteger(s, c->signal); lua_setfield(s, -2, "signal");
+    lua_pushinteger(s, c->extra);  lua_setfield(s, -2, "extra");
+}
+static int l_get(lua_State *s) {
+    need_cb(s, "get");
+    AmCell c;
+    if (!am_get(checkint(s, 1), checkint(s, 2), &c)) { lua_pushnil(s); return 1; }
+    push_cell(s, &c);
+    return 1;
+}
+#define RET(v) do { lua_pushboolean(s, (v)); return 1; } while (0)
+static int l_set(lua_State *s) {
+    need_cb(s, "set");
+    RET(am_q_set(checkint(s, 1), checkint(s, 2), checkint(s, 3), optint(s, 4, 0), lua_toboolean(s, 5), optint(s, 6, 0)));
+}
+static int l_remove(lua_State *s) { need_cb(s, "remove"); RET(am_q_remove(checkint(s, 1), checkint(s, 2))); }
+static int l_move(lua_State *s)   { need_cb(s, "move");   RET(am_q_move(checkint(s, 1), checkint(s, 2), checkint(s, 3), checkint(s, 4))); }
+static int l_swap(lua_State *s)   { need_cb(s, "swap");   RET(am_q_swap(checkint(s, 1), checkint(s, 2), checkint(s, 3), checkint(s, 4))); }
+static int l_rotate(lua_State *s) { need_cb(s, "rotate"); RET(am_q_rot(checkint(s, 1), checkint(s, 2), checkint(s, 3))); }
+static int l_flip(lua_State *s)   { need_cb(s, "flip");   RET(am_q_flip(checkint(s, 1), checkint(s, 2), lua_toboolean(s, 3))); }
+static int l_extra(lua_State *s)  { need_cb(s, "extra");  RET(am_q_extra(checkint(s, 1), checkint(s, 2), checkint(s, 3))); }
+static int l_signal(lua_State *s) { need_cb(s, "signal"); RET(am_q_signal(checkint(s, 1), checkint(s, 2), checkint(s, 3))); }
+static int l_send(lua_State *s)   { need_cb(s, "send");   RET(am_q_send(checkint(s, 1), checkint(s, 2))); }
+static int l_will_receive(lua_State *s) { need_cb(s, "will_receive"); RET(am_will_receive(checkint(s, 1), checkint(s, 2))); }
+static int l_in_bounds(lua_State *s)    { need_cb(s, "in_bounds"); RET(am_in_bounds(checkint(s, 1), checkint(s, 2))); }
+static int l_blocked(lua_State *s)      { need_cb(s, "blocked"); RET(am_blocked(checkint(s, 1), checkint(s, 2))); }
+static int l_claimed(lua_State *s)      { need_cb(s, "claimed"); RET(am_claimed(checkint(s, 1), checkint(s, 2))); }
+static int l_tick(lua_State *s) { lua_pushinteger(s, am_tick()); return 1; }
+
+static const int DIRS[4][2] = { {0,-1}, {1,0}, {0,1}, {-1,0} };
+// arrows.front(x, y, rot [, dist]) -> x, y
+static int l_front(lua_State *s) {
+    int x = checkint(s, 1), y = checkint(s, 2), r = checkint(s, 3) & 3, d = optint(s, 4, 1);
+    lua_pushinteger(s, x + DIRS[r][0] * d); lua_pushinteger(s, y + DIRS[r][1] * d);
+    return 2;
+}
+// a:front([dist]) on the arrow table passed to tick
+static int l_arrow_front(lua_State *s) {
+    luaL_checktype(s, 1, LUA_TTABLE);
+    lua_getfield(s, 1, "x"); lua_getfield(s, 1, "y"); lua_getfield(s, 1, "rot");
+    int x = (int)lua_tointeger(s, -3), y = (int)lua_tointeger(s, -2), r = (int)lua_tointeger(s, -1) & 3, d = optint(s, 2, 1);
+    lua_pushinteger(s, x + DIRS[r][0] * d); lua_pushinteger(s, y + DIRS[r][1] * d);
+    return 2;
+}
+static int l_arrow_back(lua_State *s) {
+    luaL_checktype(s, 1, LUA_TTABLE);
+    lua_getfield(s, 1, "x"); lua_getfield(s, 1, "y"); lua_getfield(s, 1, "rot");
+    int x = (int)lua_tointeger(s, -3), y = (int)lua_tointeger(s, -2), r = (int)lua_tointeger(s, -1) & 3, d = optint(s, 2, 1);
+    lua_pushinteger(s, x - DIRS[r][0] * d); lua_pushinteger(s, y - DIRS[r][1] * d);
+    return 2;
+}
+
+static int l_log(lua_State *s) {
+    int n = lua_gettop(s);              // before buffinit: it may push a placeholder
+    luaL_Buffer b; luaL_buffinit(s, &b);
+    for (int i = 1; i <= n; i++) { if (i > 1) luaL_addchar(&b, ' '); luaL_tolstring(s, i, NULL); luaL_addvalue(&b); }
+    luaL_pushresult(&b);
+    am_log("[%s] %s", am_mod_name()[0] ? am_mod_name() : "lua", lua_tostring(s, -1));
+    return 0;
+}
+
+static const luaL_Reg API[] = {
+    {"define", l_define}, {"rules", l_rules}, {"toolbar", l_toolbar}, {"sprite", l_sprite}, {"on_tick", l_on_tick},
+    {"on_late", l_on_late}, {"type", l_type},
+    {"get", l_get}, {"set", l_set}, {"remove", l_remove}, {"move", l_move}, {"swap", l_swap}, {"rotate", l_rotate},
+    {"flip", l_flip}, {"extra", l_extra}, {"signal", l_signal}, {"send", l_send}, {"will_receive", l_will_receive},
+    {"in_bounds", l_in_bounds}, {"blocked", l_blocked}, {"claimed", l_claimed},
+    {"tick", l_tick}, {"front", l_front}, {"log", l_log},
+    {NULL, NULL}
+};
+
+static const struct { const char *n; int v; } TYPES[] = {
+    {"NORMAL", 1}, {"DETECTOR", 32}, {"PISTON", 36}, {"SWAP", 37}, {"ROTATOR", 38}, {"MIRROR", 39},
+    {"RECEIVER", 40}, {"SENDER", 41}, {"FREE_1", 42}, {"FREE_2", 43}, {NULL, 0}
+};
+
+// ---------------------------------------------------------------- sandbox
+// Mods get only pure-computation libraries. No io, os, package (require / loadlib load native
+// code), debug (breaks every other guarantee) or file loaders. load() is replaced by a text-only
+// version: precompiled bytecode is never accepted, as malformed bytecode can corrupt memory.
+static int l_safe_load(lua_State *s) {
+    size_t n;
+    const char *src = luaL_checklstring(s, 1, &n);      // string chunks only (no reader functions)
+    const char *chunkname = luaL_optstring(s, 2, "=(load)");
+    int env = !lua_isnone(s, 4);
+    if (luaL_loadbufferx(s, src, n, chunkname, "t") != LUA_OK) { luaL_pushfail(s); lua_insert(s, -2); return 2; }
+    if (env) { lua_pushvalue(s, 4); if (!lua_setupvalue(s, -2, 1)) lua_pop(s, 1); }
+    return 1;
+}
+
+static void open_safe_libs(lua_State *s) {
+    static const luaL_Reg LIBS[] = {
+        {LUA_GNAME, luaopen_base}, {LUA_TABLIBNAME, luaopen_table}, {LUA_STRLIBNAME, luaopen_string},
+        {LUA_MATHLIBNAME, luaopen_math}, {LUA_UTF8LIBNAME, luaopen_utf8}, {LUA_COLIBNAME, luaopen_coroutine},
+        {NULL, NULL}
+    };
+    for (const luaL_Reg *l = LIBS; l->func; l++) { luaL_requiref(s, l->name, l->func, 1); lua_pop(s, 1); }
+    static const char *const DROP[] = { "dofile", "loadfile", NULL };
+    for (int i = 0; DROP[i]; i++) { lua_pushnil(s); lua_setglobal(s, DROP[i]); }
+    lua_pushcfunction(s, l_safe_load); lua_setglobal(s, "load");
+    lua_getglobal(s, "string"); lua_pushnil(s); lua_setfield(s, -2, "dump"); lua_pop(s, 1);
+}
+
+static void init_state(void) {
+    L = luaL_newstate();
+    open_safe_libs(L);
+    luaL_newlib(L, API);
+    lua_newtable(L);                                   // arrows.types
+    for (int i = 0; TYPES[i].n; i++) { lua_pushinteger(L, TYPES[i].v); lua_setfield(L, -2, TYPES[i].n); }
+    lua_setfield(L, -2, "types");
+    lua_newtable(L);                                   // arrows.dir[0..3] = {dx, dy}
+    for (int r = 0; r < 4; r++) {
+        lua_createtable(L, 2, 0);
+        lua_pushinteger(L, DIRS[r][0]); lua_rawseti(L, -2, 1);
+        lua_pushinteger(L, DIRS[r][1]); lua_rawseti(L, -2, 2);
+        lua_rawseti(L, -2, r);
+    }
+    lua_setfield(L, -2, "dir");
+    lua_pushinteger(L, 4); lua_setfield(L, -2, "GLOW");
+    lua_pushinteger(L, AM_API_VERSION); lua_setfield(L, -2, "API");
+    lua_setglobal(L, "arrows");
+
+    // the reused arrow table, with methods a:front(d) and a:back(d)
+    lua_newtable(L);
+    lua_newtable(L);
+    lua_newtable(L);
+    lua_pushcfunction(L, l_arrow_front); lua_setfield(L, -2, "front");
+    lua_pushcfunction(L, l_arrow_back);  lua_setfield(L, -2, "back");
+    lua_setfield(L, -2, "__index");
+    lua_setmetatable(L, -2);
+    arrow_ref = luaL_ref(L, LUA_REGISTRYINDEX);
+}
+
+static int traceback(lua_State *s) {
+    const char *m = lua_tostring(s, 1);
+    luaL_traceback(s, s, m ? m : "(error object is not a string)", 1);
+    return 1;
+}
+
+AM_HIDDEN void am_lua_load(const char *path, const char *dir, const char *name) {
+    (void)name;
+    if (!L) init_state();
+    snprintf(cur_dir, sizeof cur_dir, "%s", dir);
+    lua_pushcfunction(L, traceback);
+    int h = lua_gettop(L);
+    if (luaL_loadfilex(L, path, "t") != LUA_OK) { am_log("  error: %s", lua_tostring(L, -1)); lua_settop(L, h - 1); return; }
+    // own environment: new table whose missing names come from the shared globals
+    lua_newtable(L);
+    lua_newtable(L);
+    lua_pushglobaltable(L); lua_setfield(L, -2, "__index");
+    lua_setmetatable(L, -2);
+    lua_setupvalue(L, -2, 1);
+    if (lua_pcall(L, 0, 0, h) != LUA_OK) am_log("  error: %s", lua_tostring(L, -1));
+    lua_settop(L, h - 1);
+}
+
+static void report(int ref, const char *what) {
+    const char *m = lua_tostring(L, -1);
+    if (ref >= 0 && ref < (int)(sizeof errors / sizeof *errors)) {
+        if (++errors[ref] == MAX_ERRORS) { am_log("lua %s error (disabled after %d errors): %s", what, MAX_ERRORS, m); return; }
+        if (errors[ref] > MAX_ERRORS) return;
+    }
+    am_log("lua %s error: %s", what, m);
+}
+static int disabled(int ref) { return ref >= 0 && ref < (int)(sizeof errors / sizeof *errors) && errors[ref] >= MAX_ERRORS; }
+
+AM_HIDDEN void am_lua_tick(int ref, const AmArrow *a) {
+    if (!L || disabled(ref)) return;
+    int top = lua_gettop(L);
+    lua_pushcfunction(L, traceback);
+    lua_rawgeti(L, LUA_REGISTRYINDEX, ref);
+    lua_rawgeti(L, LUA_REGISTRYINDEX, arrow_ref);
+    lua_pushinteger(L, a->x);      lua_setfield(L, -2, "x");
+    lua_pushinteger(L, a->y);      lua_setfield(L, -2, "y");
+    lua_pushinteger(L, a->type);   lua_setfield(L, -2, "type");
+    lua_pushinteger(L, a->rot);    lua_setfield(L, -2, "rot");
+    lua_pushboolean(L, a->flip);   lua_setfield(L, -2, "flip");
+    lua_pushinteger(L, a->extra);  lua_setfield(L, -2, "extra");
+    lua_pushinteger(L, a->signal); lua_setfield(L, -2, "signal");
+    lua_pushboolean(L, a->powered);lua_setfield(L, -2, "powered");
+    lua_pushboolean(L, a->hit);    lua_setfield(L, -2, "hit");
+    lua_pushinteger(L, a->tick);   lua_setfield(L, -2, "tick");
+    if (lua_pcall(L, 1, 0, top + 1) != LUA_OK) report(ref, "tick");
+    lua_settop(L, top);
+}
+
+AM_HIDDEN void am_lua_global(int ref, uint32_t tick) {
+    if (!L || disabled(ref)) return;
+    int top = lua_gettop(L);
+    lua_pushcfunction(L, traceback);
+    lua_rawgeti(L, LUA_REGISTRYINDEX, ref);
+    lua_pushinteger(L, tick);
+    if (lua_pcall(L, 1, 0, top + 1) != LUA_OK) report(ref, "on_tick");
+    lua_settop(L, top);
+}

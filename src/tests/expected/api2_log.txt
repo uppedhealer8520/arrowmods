@@ -1,0 +1,37 @@
+priority 100: greenarrows
+[a_relay] relay id 44 API 2
+mod b_pusher (b_pusher/main.lua)
+  new type b_pusher:pusher gets ID 45
+mod c_watch (c_watch/main.lua)
+  new type c_watch:watch gets ID 46
+[d_jsmod] pulse id 47, relay id seen from JS 44, API 2
+  new type e_native:twin gets ID 48
+[e_native] twin id 48, relay id 44, pulse id 47
+mod f_pymod (f_pymod/main.py)
+  new type f_pymod:py gets ID 49
+[f_pymod] py id 49 a_relay:relay = 44 API 2
+[g_glow] glow ids 50 51 52; glow = 300 refused (arrows.define: glow must be true, false or a signal colour 0..255)
+[py] py on_tick 1
+[py] py on_late tick 1
+[py] py on_late tick 2
+[e_native] native on_tick reached tick 3
+[lua] t4 pusher (0,30) move (1,30)->(2,30): true
+[js] late ran 6 times by tick 6
+[lua] t13 pusher (0,10) move (1,10)->(2,10): true
+[lua] t13 pusher (4,10) move (3,10)->(2,10): false
+[lua] t17 pusher (0,30) move (1,30)->(2,30): false
+[lua] t21 pusher (7,40) move (8,40)->(9,40): true
+[lua] t21 watch (10,40) sees - -> 1:2:false
+[e_native] t32 twin (1,60) rotates (1,61): true
+[e_native] t37 twin (20,60) rotates (21,60): true
+[e_native] t39 twin (20,60) rotates (21,60): true
+[e_native] t41 twin (20,60) rotates (21,60): true
+[e_native] t43 twin (20,60) rotates (21,60): true
+[e_native] t45 twin (20,60) rotates (21,60): true
+[e_native] t47 twin (20,60) rotates (21,60): true
+[lua] relay hit by projectile at 4 70 tick 48 powered true
+[e_native] t49 twin (20,60) rotates (21,60): true
+[e_native] t51 twin (20,60) rotates (21,60): true
+[e_native] t53 twin (20,60) rotates (21,60): true
+[e_native] t55 twin (20,60) rotates (21,60): true
+[e_native] t57 twin (20,60) rotates (21,60): true

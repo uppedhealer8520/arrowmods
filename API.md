@@ -1,0 +1,182 @@
+# arrowmods API 2: spec
+
+Status: implemented 2026-12-18 (all 7 steps of "Order of work"; tests: src/tests/run.sh).
+Later additions are listed in "Added in 2.1" at the end. This is the contract the "full API" is built to. Anything not
+listed here is out of scope for API 2. Decisions marked **(decided)** were made while writing this
+and can be changed.
+
+## Goals
+
+1. A mod can add a brand-new arrow type (IDs 44..63) with its own sprite, name, behaviour and
+   send rules, and it behaves like a first-class arrow: saved, loaded, copied, pasted, drawn.
+2. A mod can re-implement every green arrow (detector, piston, swap, rotator, mirror,
+   receiver, sender) with the same timing as the old built-in C code. greenarrows is the
+   acceptance test (the built-in code was removed in 2.1).
+3. Lua, JavaScript, Python (2.1) and C/C++ all see the same API. The C ABI is the source of truth; Lua and JS
+   are bindings over it.
+4. API 1 mods (example_lua, example_js) keep working unchanged.
+
+## Feasibility (checked)
+
+- Types 44..63 place, tick, save and load back without a crash (harness `AM_EXTRA=1 AM_T50=1`,
+  Linux, 2026-12-18). The game's `is_saveable_arrow_type` is true for every type >= 36.
+- They do nothing on their own: the engine's send-rule table has 44 entries and treats 44+ as
+  "no rule". arrowmods drives them (see "Send rules").
+- They are drawn as type 26 until the renderer and icon patches land (README "PLANNED").
+
+## Arrow types and IDs
+
+- 1..43: the game's types. A mod may take one over with `type = N` (API 1 behaviour).
+- 44..63: mod types. A mod asks by name, arrowmods assigns the ID **(decided)**:
+  ```lua
+  local SPLIT = arrows.define { key = "splitter", name = "Splitter", ... }   -- returns the ID
+  ```
+- IDs are kept in `arrowmods.ids` next to the DLL/.so, one line per type: `mod:key = 47`.
+  An ID is reused on every later start, so saved maps keep their arrows. A removed mod keeps its
+  IDs reserved. If all 20 are used, `define` fails with an error in the log.
+- `arrows.type("othermod:key")` looks up another mod's ID (nil if not loaded). Mods load in
+  alphabetical order, so look up at tick time or name your mod to load later.
+
+## The tick (one map tick N)
+
+Order, fixed **(decided)**:
+
+1. **pre**: arrowmods works out which managed arrows are powered on tick N (game rules: exactly
+   when a normal arrow in that cell would light up).
+2. **engine**: the game runs its own tick.
+3. **tick**: every managed arrow's `tick(a)` runs, then every `on_tick(n)`. They see the map as
+   the engine left it. Edits are queued.
+4. **apply**: queued edits are applied in the order they were made.
+5. **late**: every managed arrow's `late(a)` runs, then every `on_late(n)`. They see the map
+   after step 4 (after this tick's moves). Edits are queued again and applied right after.
+
+`late` is what a detector needs: it sees the moves made this tick, like the built-in one.
+
+## Edits and claims
+
+Edits are still queued, but each one is checked when it is **made**, and the call returns
+true or false straight away **(decided)**:
+
+- A *structural* edit (`set`, `remove`, `move`, `swap`, `rotate`, `flip`) claims every cell it
+  touches for this phase. A second structural edit on a claimed cell returns false and is
+  dropped. The first one in tick order wins.
+- `move` and `swap` also check the cells now: the source must hold an arrow, the target must be
+  empty (move) and in bounds. Unmovable types (31, 33, 34, 35) are refused.
+- `extra`, `signal` and `send` don't claim. For `extra` and `signal` the last write wins. Sends
+  add up.
+- Moved arrows keep their signal state (a spent one-tick block stays spent).
+- The built-in movers (when not replaced by a mod) claim cells too, so mods and built-ins can't
+  move the same arrow twice in one tick.
+- `arrows.claimed(x, y)` says whether a cell is claimed in this phase.
+
+## Lua / JS API
+
+Load time (top level of the mod only):
+
+| Call | What it does |
+| --- | --- |
+| `define{ key, type, name, desc, sprite, rules, glow, toolbar, tick, late }` | define or take over a type, returns its ID. `key` for a new type, `type` for 1..43 |
+| `rules(id, { colour, targets })`, `rules(id, nil)` | send rules, for any type 1..63 |
+| `sprite(id, "file.png")` | sprite, for any type 1..63 |
+| `toolbar{ ids... }` | add a toolbar row |
+| `on_tick(fn)`, `on_late(fn)` | global callbacks for phases 3 and 5 |
+| `type("mod:key")` | ID of another mod's type |
+
+During a callback (`tick`, `late`, `on_tick`, `on_late`):
+
+| Call | Returns |
+| --- | --- |
+| `get(x, y)` | nil, or `{ type, rot, flip, signal, extra }` |
+| `blocked(x, y)` | the cell is blocked by an active blocker (the game's own check) |
+| `will_receive(x, y)` | a signal reaches (x, y) next tick |
+| `in_bounds(x, y)`, `claimed(x, y)`, `tick()` | |
+| `set(x, y, type, rot, flip, extra)`, `remove(x, y)` | bool |
+| `move(x1, y1, x2, y2)`, `swap(x1, y1, x2, y2)` | bool |
+| `rotate(x, y, rot)`, `flip(x, y, flip)` | bool |
+| `extra(x, y, v)`, `signal(x, y, colour)`, `send(x, y)` | bool |
+
+Anytime: `front(x, y, rot, d)`, `log(...)`, `arrows.API` (= 2), `arrows.types`, `arrows.GLOW`.
+
+`glow` is `true` (green, signal colour 4), `false` (none) or a number 0..255: the signal colour the arrow
+shows while powered (2.3). The game's shaders map each number to a fixed colour; arrowmods can't add new
+ones. Checked in the game (2026-12-18):
+
+| glow | 1 | 2 | 3 | 4 | 5 | 6 | 7 and above |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| colour | red | blue | yellow | green | orange | purple | same as 6 (purple) |
+
+Native plugins: `AmTypeDesc.glow_colour` (C++ SDK: `Type::glowColour`), 0 = use `glow`.
+
+The arrow `a` passed to `tick` / `late`: `x, y, type, rot, flip, extra, signal, powered, tick`,
+`a:front(d)`, `a:back(d)`. JS uses camelCase (`willReceive`, `inBounds`, `onTick`, `onLate`).
+
+## Send rules
+
+`rules` works for every type. For 1..43 the game's table is patched (API 1). For 44..63
+arrowmods does the sending: a powered arrow of that type sends into its targets, arriving next
+tick, the same timing as a normal arrow. `colour` is ignored for 44..63 **(decided)**.
+
+## Names and descriptions
+
+`name` and `desc` are shown in the game's hover text for types 44..63 and for taken-over types.
+Done by hooking `i18n::arrow_description_text_opt`: `name` -> the "name" field, `desc` -> the
+"activation" field (what it does). For a mod type the game's other fields are left empty.
+An ID 44..63 whose mod isn't loaded shows "Mod arrow (mod not loaded)" and the registry key.
+
+## C / C++ plugins
+
+- A plugin is `mods/name/plugin.dll` (Windows) or `mods/name/plugin.so` (Linux), loaded in the
+  same order as scripts (priority, then name; see "Added in 2.1").
+- It exports one function: `int am_plugin_init(const AmHost *host)`. Return 0 to refuse loading.
+- `AmHost` is a struct of function pointers that starts with `uint32_t api, size`. New functions
+  are only ever added at the end, so an older plugin keeps working with a newer arrowmods.
+- Callbacks are `void (*)(void *user, const AmArrow *a)` and `void (*)(void *user, uint32_t tick)`.
+- Claims belong to the callback that made them: one arrow may edit the same cell several times
+  (a mirror rotates and flips), other arrows are refused **(decided while porting greenarrows)**.
+- `am_plugin.h` is plain C. `am_plugin.hpp` wraps it for C++ (lambdas, RAII-free, header only).
+- Build with MinGW for Windows (that's what arrowmods itself uses); MSVC also works because the
+  ABI is plain C.
+- Plugins are unsandboxed native code, so they are **off by default**: a plugin loads only if its
+  folder name is a line in `arrowmods-trust.txt` next to the `mods` folder (not inside it, so a
+  mod can't trust itself). An untrusted plugin is logged as an error and counts as a failed mod.
+- Script mods are sandboxed (2.2): Lua gets base (without `dofile` / `loadfile`; `load` takes
+  text only), `string`, `table`, `math`, `utf8`, `coroutine`, and no `io`, `os`, `package`,
+  `debug`. Python has no file, OS or raw-memory access (`stdc`, `pickle`, `pkpy`, `importlib`
+  are emptied; no file imports). JavaScript has no `std` / `os`. Sprite paths must be inside the
+  mod's own folder (no absolute paths, no `..`). `tests/run.sh` suite `sandbox` checks all of it.
+
+## Out of scope for API 2
+
+- More than 63 types (variants, see README).
+- Hooks outside the tick (on place, on remove, on click), UI, sounds.
+
+## Order of work
+
+1. Core: phases (tick, late), claims, `move`, `swap`, `blocked`, bool results. Harness tests.
+2. IDs 44..63: AM_NTYPES 64, soft send rules for 44+, renderer and icon patches (Linux and
+   Windows). Harness tests.
+3. ID registry (`key`, `arrowmods.ids`, `arrows.type`).
+4. C ABI (`am_plugin.h`, `.hpp`, plugin loader). An example C++ plugin.
+5. Lua and JS bindings brought up to date. API 1 examples still pass.
+6. Names and descriptions.
+7. Acceptance: greenarrows ported to API 2, matches the built-in code in the harness, then a
+   test in the real game by the user.
+
+## Added in 2.1 (2026-12-18)
+
+- **Load order.** Mods load by priority, highest first, then by name. A mod sets it with
+  `priority = N` in `mod.ini` in its folder, or `@priority N` in a comment in the first 4 KB of
+  its main script. Default 0. Toolbar rows follow load order.
+- **Python.** `.py` files and `folder/main.py` run under pocketpy (a Python 3 subset, no OS
+  module). Same API as Lua, snake_case; `print` goes to the log.
+- **The built-in green code is gone.** arrowmods has no arrow behaviour of its own; the green
+  and wireless arrows are the `greenarrows` mod (priority 100).
+- **Direct input.** A signal put straight into a managed arrow (key bindings, key mode) powers
+  it like a normal arrow (hook on `add_incoming_signal`).
+- **Projectiles.** The game ignores projectiles that land on 32, 36..41 and 44+. arrowmods
+  hooks `projectile_incoming`: a managed arrow hit by one is powered in that same tick, and
+  callbacks see `hit` = true (`AmArrow.hit`, the last field, so older plugins are unaffected).
+- **Main menu label.** The build label in the main menu gets a second line,
+  "arrowmods 2.3: N mods", plus ", N failed, see log" when a mod logged a load error.
+- **Types 42 and 43** are the game's Logger and Interval, not free types (the names
+  `FREE_1`/`FREE_2` are kept for compatibility).

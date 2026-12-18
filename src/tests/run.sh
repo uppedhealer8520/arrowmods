@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# Run every harness suite and compare with tests/expected. Usage (from src/):
+#   tests/run.sh            Linux build of the game (~/la-harness/la)
+#   tests/run.sh --win      also the Windows build under Wine (~/la-harness/win)
+#   tests/run.sh --update   rewrite tests/expected from this run (check the diff in git first)
+# Suites:
+#   main      green arrows (greenarrows mod), example mods (Lua splitter, JS counter), rules, sprites, toolbar
+#   extra     wireless, one-tick block, detector, mirror, contention (greenarrows mod). The expected
+#             output was made by the old built-in C green code: the mod must match it exactly.
+#   api2      API 2 test mods (tests/mods) + greenarrows: new types, claims, late phase, JS, Python,
+#             C++ plugin, names, priority
+#   t50       types 44/50/63: place, tick, save, load (Linux only)
+#   sandbox   tests/sandbox: Lua / Python / JS mods try to escape (files, OS, raw memory, native
+#             code); every attempt must fail. A native plugin not in arrowmods-trust.txt must not load.
+set -u
+cd "$(dirname "$0")/.."
+SRC=$PWD
+LA=${LA:-$HOME/la-harness/la}
+WIN=${WIN:-$HOME/la-harness/win}
+EXP=$SRC/tests/expected
+WORK=$(mktemp -d)
+trap 'rm -rf "$WORK"' EXIT
+update=0; win=0
+for a in "$@"; do case $a in --update) update=1;; --win) win=1;; esac; done
+
+make -s harness plugins ${MAKEARGS:-} >/dev/null || { echo "build failed"; exit 1; }
+
+mkdir -p "$WORK/ex/mods" "$WORK/green/mods" "$WORK/api2"
+cp -r mods/example_lua mods/example_js mods/greenarrows "$WORK/ex/mods/"
+cp -r mods/greenarrows "$WORK/green/mods/"
+cp -r tests/mods "$WORK/api2/"; cp -r mods/greenarrows "$WORK/api2/mods/"
+rm -f "$WORK/api2/mods/e_native/plugin.dll" "$WORK/api2/mods/e_native/plugin.cpp"
+echo e_native > "$WORK/api2/arrowmods-trust.txt"
+
+lin() {   # lin <mods dir> [env...]
+    local dir=$1; shift
+    (cd "$dir" && env "$@" LD_LIBRARY_PATH="$(dirname "$LA")" AM_MODS="$dir" LD_PRELOAD="$SRC/build/linux/harness.so" timeout 120 "$LA" 2>&1)
+}
+# Paths in output differ per run: strip them.
+clean() { sed -e "s|$WORK|WORK|g"; }
+
+fail=0
+check() {  # check <name> <file>
+    local name=$1 out=$2
+    if [ $update = 1 ]; then cp "$out" "$EXP/$name.txt"; echo "updated $name"; return; fi
+    if diff -q "$EXP/$name.txt" "$out" >/dev/null; then echo "ok    $name"
+    else echo "FAIL  $name"; diff "$EXP/$name.txt" "$out" | head -20; fail=1; fi
+}
+
+mkdir -p "$EXP"
+lin "$WORK/ex"                       | clean > "$WORK/main.txt";  check main  "$WORK/main.txt"
+lin "$WORK/green" AM_EXTRA=1         | clean > "$WORK/extra.txt"; check extra "$WORK/extra.txt"
+lin "$WORK/api2"  AM_EXTRA=1 AM_API2=1 | clean > "$WORK/api2.txt"; check api2 "$WORK/api2.txt"
+grep -E "pusher|watch|twin|late ran|on_tick reached|relay id|relay hit|pulse id|priority|f_pymod|glow ids|\[py\]" "$WORK/api2/arrowmods.log" | clean > "$WORK/api2_log.txt"
+check api2_log "$WORK/api2_log.txt"
+mkdir -p "$WORK/t50"
+lin "$WORK/t50"  AM_EXTRA=1 AM_T50=1 | clean | grep -v "load_preview out" > "$WORK/t50.txt"; check t50 "$WORK/t50.txt"
+# sandbox: escapes logged by the test mods, plus the untrusted native plugin (same e_native)
+mkdir -p "$WORK/sb/mods"; cp -r tests/sandbox/. "$WORK/sb/mods/"; cp -r tests/mods/e_native "$WORK/sb/mods/"
+rm -f "$WORK/sb/mods/e_native/plugin.dll" "$WORK/sb/mods/e_native/plugin.cpp"
+lin "$WORK/sb" >/dev/null
+grep -E "SB |e_native|native plugin|not loaded|sandbox" "$WORK/sb/arrowmods.log" | clean > "$WORK/sandbox.txt"
+check sandbox "$WORK/sandbox.txt"
+
+if [ $win = 1 ]; then
+    winrun() {  # winrun <mods src dir or empty> <out> [env...]
+        local mods=$1 out=$2; shift 2
+        rm -rf "$WORK/win"; cp -r "$WIN" "$WORK/win"
+        rm -rf "$WORK/win/mods" "$WORK/win/arrowmods.log" "$WORK/win/arrowmods.ids" "$WORK/win/harness_out.txt"
+        mkdir -p "$WORK/win/mods"; [ -n "$mods" ] && cp -r "$mods"/. "$WORK/win/mods/"
+        cp "$SRC/build/windows-harness/dwmapi.dll" "$WORK/win/"
+        echo e_native > "$WORK/win/arrowmods-trust.txt"
+        (cd "$WORK/win" && env "$@" WINEDLLOVERRIDES="dwmapi=n,b" WINEDEBUG=-all timeout 300 wine "Logic Arrows.exe" >/dev/null 2>&1)
+        tr -d '\r' < "$WORK/win/harness_out.txt" | clean > "$out"
+    }
+    winrun "$WORK/ex/mods" "$WORK/w_main.txt"
+    winrun "$WORK/green/mods" "$WORK/w_extra.txt" AM_EXTRA=1
+    mkdir -p "$WORK/wapi"; cp -r tests/mods/. mods/greenarrows "$WORK/wapi/"; rm -f "$WORK/wapi/e_native/plugin.so" "$WORK/wapi/e_native/plugin.cpp"
+    winrun "$WORK/wapi" "$WORK/w_api2.txt" AM_EXTRA=1 AM_API2=1
+    for s in main extra api2; do
+        if diff -q "$WORK/$s.txt" "$WORK/w_$s.txt" >/dev/null; then echo "ok    win $s (== Linux)"
+        else echo "FAIL  win $s"; diff "$WORK/$s.txt" "$WORK/w_$s.txt" | head -10; fail=1; fi
+    done
+fi
+[ $fail = 0 ] && echo "all passed" || echo "SOME FAILED"
+exit $fail

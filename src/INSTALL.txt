@@ -1,0 +1,28 @@
+arrowmods 1.0 - mod loader for Logic Arrows (works green arrows + Lua/JavaScript mods)
+
+WINDOWS
+  1. In Steam: right-click Logic Arrows > Manage > Browse local files.
+  2. Copy dwmapi.dll and the mods folder into that folder, next to "Logic Arrows.exe".
+     (This replaces the older green-arrows dwmapi.dll.)
+  3. Start the game normally; no launch option needed.
+  4. arrowmods.log appears in the same folder. "ready: tracking ok, ticks ok, toolbar ok"
+     means it's working. Green arrows are in their own toolbar row, mod arrows in the row after.
+
+LINUX / STEAM DECK, running the Windows version through Proton
+  Same files as Windows, plus this launch option (Properties > General > Launch Options):
+      WINEDLLOVERRIDES="dwmapi=n,b" %command%
+
+LINUX, native version
+  Put arrowmods.so and the mods folder in the game folder and use the launch option:
+      LD_PRELOAD="$PWD/arrowmods.so:$LD_PRELOAD" %command%
+
+TROUBLESHOOTING
+  No arrowmods.log at all   -> the DLL wasn't loaded: check it's next to the exe, named exactly
+                               dwmapi.dll (not dwmapi.dll.dll), and not blocked (Properties >
+                               Unblock) or quarantined by antivirus.
+  "game build not recognised" -> the game updated; arrowmods needs updating. Nothing is changed.
+  Detailed log: create a file arrowmods.debug next to the DLL containing the digit 2. The log then
+  records every green/mod arrow action with its tick number, which helps pin down timing bugs.
+
+WRITING MODS
+  See mods/README.md. Examples: mods/example_lua (Lua) and mods/example_js (JavaScript).
