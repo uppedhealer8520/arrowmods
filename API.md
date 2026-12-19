@@ -39,8 +39,11 @@ and can be changed.
   `extra`. Mods never see that: `get`, `a.type` and `set` use the ID, and `extra` of a mod type
   is 0..255 (game types keep 0..65535). The first 190 IDs above 63 get their own sprite and
   toolbar slot; later ones work but draw as a grey arrow and are left out of the toolbar.
-- The "Mods" toolbar row holds 16 types per page. Windows build: `]` / `[` flip pages,
-  Shift+`]` / Shift+`[` jump to the next / previous mod.
+- Toolbar pages: page 1 is the normal toolbar (the game's groups and mods' `toolbar{}` rows).
+  `]` switches the whole toolbar to pages with only the mods' other types (`toolbar = true`):
+  groups of 5 like the game's, a new group for each mod, 8 groups a page. `]` / `[` move
+  through the pages and back round to page 1; Shift+`]` / Shift+`[` jump to the next /
+  previous mod. Windows build only. Picking, placing and pasting work the same on every page.
 - `arrows.type("othermod:key")` looks up another mod's ID (nil if not loaded). Mods load in
   alphabetical order, so look up at tick time or name your mod to load later.
 

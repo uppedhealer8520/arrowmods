@@ -492,19 +492,16 @@ static void *hk_toolbar(void *o, void *a, void *b, void *c, void *d, void *e) { 
 static void *hk_toolcfg(void *o, void *a, void *b, void *c, void *d, void *e) { orig_toolcfg(o, a, b, c, d, e); add_rows(o); return o; }
 static VecVecU8 *ctl_groups(void *ctl) { return (VecVecU8 *)((uint8_t *)ctl + 0x9e0); }
 #define UI_GROUPS 0x1e8            // GameToolbarUi: Vec<Vec<u8>> moved in by set_player_rights
-// Both live in one game object: Controls at +0x1e88 / +0x1e90, the toolbar at +0x6da0 / +0x6e00
-// (Linux / Windows). A page flip only touches the toolbar that belongs to the live Controls.
-#ifdef _WIN32
-#define UI_FROM_CTL 0x4f70
-#else
-#define UI_FROM_CTL 0x4f18
-#endif
+// A page flip only touches the toolbar if its list is still the one it was given (by
+// set_player_rights, or by the last flip): a toolbar that was freed or rebuilt is left alone.
+static void *ui_list;              // the toolbar's group list buffer as last seen
 // set_player_rights(self, &rights): the toolbar frees its list and takes the rights' one, so a
 // list saved for a page flip is ours to free, and the toolbar is back on page 0.
 HIDDEN void note_rights(void *self, void *rights) {
     if (ui_saved_ok) { free_groups(&ui_saved); ui_saved_ok = 0; }
     page = 0;
     ui_toolbar = self; add_rows(rights);
+    ui_list = ((VecVecU8 *)rights)->ptr;           // moved into the toolbar by the original
 }
 HIDDEN void note_crights(void *self, void *rights) { ui_controls = self; add_rows_to(rights, 1); }
 // quick_pick_arrow_type(self, type): it checks Controls' own group list.
@@ -1437,14 +1434,15 @@ HIDDEN int am_page_set(int p) {
     p = ((p % (npages + 1)) + npages + 1) % (npages + 1);
     if (p == page) return 1;
     void *ui = ui_toolbar;
-    if (ui && ui_controls && (uint8_t *)ui != (uint8_t *)ui_controls + UI_FROM_CTL) {
-        static int warned; if (!warned++) logf_("toolbar pages: the toolbar is not where expected (%p, Controls %p); pages off\n", ui, ui_controls);
+    if (ui && ((VecVecU8 *)((uint8_t *)ui + UI_GROUPS))->ptr != ui_list) {
+        static int warned; if (!warned++) logf_("toolbar pages: the toolbar's list changed behind arrowmods; not flipping\n");
         return 0;
     }
     if (ui) {
         VecVecU8 *g = (VecVecU8 *)((uint8_t *)ui + UI_GROUPS);
         if (page == 0) { ui_saved = *g; ui_saved_ok = 1; } else free_groups(g);
         if (p == 0) { *g = ui_saved; ui_saved_ok = 0; } else page_groups(p, g);
+        ui_list = g->ptr;
         if (!am_no_layout && code_ok(F_LAYOUT)) ((layout_fn)(base + FN[F_LAYOUT].va))(ui);
     }
     page = p;

@@ -88,10 +88,19 @@ shared pool in arrowmods.ids. Mods only ever see logical IDs and the low byte of
 - Toolbar: slots hold alias bytes; hooking SelectedMap::set_single_arrow_with_payloads turns an
   alias into host + extra before anything is placed, so maps only ever hold real cells. Controls
   also gets a hidden row with all used hosts, so pasting variant arrows is allowed.
-- The Mods row is paged (16 per page). Keys, Windows build only (GetAsyncKeyState while the
-  game window has focus): `]` / `[` next / previous page, Shift+`]` / Shift+`[` next / previous
-  mod. Linux native: page 1 only.
+- Toolbar pages. The game shows groups of up to 5 slots (refresh_layout -> reconcile_layout
+  makes a Vec<[u8; 5]>; the default toolbar is 8 groups of 2..5). Page 1 is the normal toolbar
+  (game groups + mods' arrows.toolbar rows). Mod pages hold only the other mod types: groups
+  of 5, a new group for each mod, 8 groups a page. A flip swaps GameToolbarUi's whole group list
+  (+0x1e8) and calls refresh_layout; page 1's own list is kept aside and put back unchanged.
+  A flip is skipped if the list isn't the one arrowmods last saw (toolbar freed or rebuilt);
+  set_player_rights (map opened) frees the kept list and starts on page 1 again. Controls'
+  list always has every group, so picking, placing and pasting don't depend on the page.
+  Keys, Windows build only (GetAsyncKeyState while the game window has focus): `]` / `[` next /
+  previous page (wrapping), Shift+`]` / Shift+`[` next / previous mod. Linux native: page 1 only.
 - Harness suite `many` (tests/many): IDs, arrowmods.ids, names, encoded sprite bytes, atlas,
   pages, picking, behaviour per variant; `many_save` (Linux): save and load keep the variant.
-- Not checked by the harness: the patched shaders compiling, the tall atlas being accepted by
-  the GPU, icons in the toolbar, copy/paste and undo of variant arrows, the page keys.
+- Not checked by the harness, seen in the Windows build under Proton (2026-12-19): page flips
+  redraw cleanly and page 1 comes back unchanged, variant sprites on the map, in the toolbar
+  and in the map thumbnail, placing, Q-pick, copy/paste, undo/redo, save and reopen.
+  Toolbar hover text did not show for mod types (game types do).

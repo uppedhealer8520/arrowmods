@@ -34,7 +34,7 @@ arrows.define {
 }
 ```
 
-That is a complete mod: the arrow is placed from the "Mods" toolbar row, saved with the map,
+That is a complete mod: the arrow is placed from the toolbar's mod pages (press `]`), saved with the map,
 drawn, and it sends with the same timing as a normal arrow. Add `tick` for behaviour of your own.
 
 ## Checking that mods loaded
@@ -69,7 +69,7 @@ local ID = arrows.define {
   name = "Pusher",            -- hover text title
   desc = "Pushes the arrow in front.",   -- hover text, what it does
   glow = true,                -- true = green (default), false = none, or a colour: 1 red, 2 blue, 3 yellow, 4 green, 5 orange, 6 purple (7+ = purple)
-  toolbar = true,             -- put it in the "Mods" toolbar row (default true)
+  toolbar = true,             -- put it on the toolbar's mod pages (default true)
   sprite = "pusher.png",      -- optional, relative to the mod's folder; any size, scaled to 256x256
   rules = { ... },            -- optional, same as arrows.rules
   tick = function(a) end,     -- optional, every tick, for every arrow of this type
@@ -163,10 +163,12 @@ new types arrowmods sends while the arrow is powered. Either way the timing is a
 - `arrows.sprite(ID, "file.png")` or `sprite =`: a PNG with transparency, drawn pointing up,
   scaled to 256x256, used in both themes.
 - `name` and `desc` appear in the game's hover text (`desc` as the line saying what it does).
-- `arrows.toolbar{ ... }` adds a row of your own, up to 16 arrows. Rows get the F-keys from F8
-  on, in load order. Every type defined with `toolbar = true` that no row holds yet goes in one
-  "Mods" row after all of them. That row shows 16 at a time: in the Windows build press `]` / `[`
-  for the next / previous page, Shift+`]` / Shift+`[` to jump to the next / previous mod.
+- `arrows.toolbar{ ... }` adds a row of your own to the normal toolbar (rows show 5 slots, like
+  the game's). Rows get the F-keys after the game's, in load order.
+- Every type defined with `toolbar = true` that no row holds goes on the mod pages. In the
+  Windows build press `]` to switch the whole toolbar to them: each mod gets its own groups of 5,
+  8 groups a page. `]` / `[` go to the next / previous page (after the last comes the normal
+  toolbar again), Shift+`]` / Shift+`[` jump to the next / previous mod.
 
 ## Python
 

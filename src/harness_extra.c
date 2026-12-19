@@ -273,7 +273,7 @@ static void many(void) {
     {
 #define PRINT_ROWS(tag, vv) do { printf("%s:", tag); for (size_t i = 0; i < (vv)->len; i++) { printf(" ["); for (size_t j = 0; j < (vv)->ptr[i].len; j++) printf("%s%d", j ? "," : "", (vv)->ptr[i].ptr[j]); printf("]"); } printf("\n"); } while (0)
         static uint8_t obj[0x8000]; memset(obj, 0, sizeof obj);
-        uint8_t *ctl = obj + 0x1000, *ui = ctl + UI_FROM_CTL;
+        uint8_t *ctl = obj + 0x1000, *ui = obj + 0x6000;
         VecVecU8 *cv = ctl_groups(ctl), *uv = (VecVecU8 *)(ui + UI_GROUPS);
         VecVecU8 rights = { 0, NULL, 0 }; uint8_t g0[] = { 1, 2 }; add_row(&rights, g0, 2);
         void *saved_ui = ui_toolbar, *saved_ctl = ui_controls;
@@ -295,9 +295,9 @@ static void many(void) {
         free_groups(uv); note_rights(ui, &r2); *uv = r2;   // new rights while on a mod page
         printf("new rights on a mod page -> page %d: ", page + 1); PRINT_ROWS("toolbar", uv);
         am_page_set(1); am_page_set(0); PRINT_ROWS("and back", uv);
-        uint8_t other[0x8000]; memset(other, 0, sizeof other);
-        ui_controls = other + 0x1000;                      // Controls of another game object
-        printf("flip with a foreign toolbar: %d (page %d)\n", am_page_set(1), page + 1);
+        VecVecU8 keep = *uv; uv->ptr = (VecU8 *)obj;      // the toolbar's list replaced by the game
+        printf("flip after the list changed: %d (page %d)\n", am_page_set(1), page + 1);
+        *uv = keep;
         am_no_layout = 0; ui_toolbar = saved_ui; ui_controls = saved_ctl;
     }
     // behaviour per variant: same host 44, three variants with different rules; fed from the left
