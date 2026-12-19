@@ -1955,6 +1955,7 @@ static void finish_rows(void) {
     int keep = 0;
     for (int i = 0; i < nmodlist; i++) {
         int L = modlist[i], dup = !L_byte(L);
+        if (L < AM_FIRST_MOD) continue;             // a taken-over game type: already on the normal toolbar
         if (dup) { skipped++; continue; }
         for (int r = 0; r < nurows && !dup; r++) for (int k = 0; k < urows[r].n; k++) if (urows[r].t[k] == L) { dup = 1; break; }
         if (!dup) modlist[keep++] = L;
