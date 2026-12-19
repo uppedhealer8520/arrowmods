@@ -1,9 +1,9 @@
--- 2.4 test: 30 types from one mod, more than the 20 host types. IDs come from one shared pool
+-- 2.4 test: 45 types from one mod, more than the 20 host types. IDs come from one shared pool
 -- (arrowmods.ids is pre-seeded with "old:gone = 50", which must stay reserved).
 -- Odd k sends forward, even k sends to its right; t25 counts powered ticks in extra; t26 places
 -- the JS mod's "third" type in front of it when powered.
 local ids = {}
-for k = 1, 30 do
+for k = 1, 45 do
   local def = { key = "t" .. k, name = "Bulk " .. k, desc = "Bulk test type " .. k .. ".",
                 rules = { targets = { k % 2 == 1 and {0, -1} or {1, 0} } } }
   if k == 1 then def.sprite = "red.png" end

@@ -271,6 +271,7 @@ static CRITICAL_SECTION mu;                 // recursive
 // Rust's System allocator on Windows: HeapAlloc on the process heap (alignment <= 16).
 static void *game_alloc(size_t n) { return HeapAlloc(GetProcessHeap(), 0, n); }
 static void *game_realloc(void *p, size_t n) { return HeapReAlloc(GetProcessHeap(), 0, p, n); }
+static void game_free(void *p) { HeapFree(GetProcessHeap(), 0, p); }
 #define PATHSEP '\\'
 #else
 static pthread_mutex_t mu = PTHREAD_RECURSIVE_MUTEX_INITIALIZER_NP;
@@ -278,6 +279,7 @@ static pthread_mutex_t mu = PTHREAD_RECURSIVE_MUTEX_INITIALIZER_NP;
 #define UNLOCK() pthread_mutex_unlock(&mu)
 static void *game_alloc(size_t n) { return malloc(n); }
 static void *game_realloc(void *p, size_t n) { return realloc(p, n); }
+static void game_free(void *p) { free(p); }
 #define PATHSEP '/'
 #endif
 
@@ -423,26 +425,34 @@ static void *hook(int id, void *repl, const char *name) {
 #endif
 
 // --------------------------------------------------------------- toolbar rows
-// Rows added to every toolbar group list the game builds: the rows mods asked for, then the paged
-// "Mods" row (types defined with toolbar = true). A toolbar slot is one byte: a game type, a host
-// type 44..63 (variant 0 of that host) or an alias byte 65..254 that stands for one variant type
-// (see "Variant types" below). Controls' own list also gets a hidden row with every host type in
-// use, so arrows of any variant can be copied, pasted and rotated.
+// A toolbar slot is one byte: a game type, a host type 44..63 (variant 0 of that host) or an
+// alias byte 65..254 that stands for one variant type (see "Variant types" below).
+// The toolbar shows groups of up to 5 slots (the game's own: 8 groups of 2..5). Page 0 is the
+// normal toolbar: the game's groups plus the rows mods asked for (arrows.toolbar). Pages 1.. hold
+// only the other mod types (toolbar = true), in groups of 5, a new group for each mod, up to 8
+// groups a page; flipping a page swaps the toolbar's whole group list.
+// Controls keeps its own list, which decides what may be picked, placed, pasted and rotated: it
+// always gets every row of every page, plus a hidden row with every host type in use (so
+// arrows of any variant can be pasted). So nothing depends on the page shown.
 typedef struct { size_t cap; uint8_t *ptr; size_t len; } VecU8;
 typedef struct { size_t cap; VecU8 *ptr; size_t len; } VecVecU8;
 #define MAX_ROWS 12
 #define MAX_ROW_LEN 16
+#define GROUP_SLOTS 5              // slots in one toolbar group (the game's layout is [u8; 5])
+#define PAGE_GROUPS 8              // groups on one mod page (the game's own toolbar has 8)
 typedef struct { uint8_t t[24]; uint8_t n; } Row;          // up to MAX_ROW_LEN; hostrow up to 20
 typedef struct { int t[MAX_ROW_LEN]; uint8_t n; } LRow;   // a mod's row, by logical ID
 static LRow urows[MAX_ROWS]; static int nurows;   // rows mods asked for (arrows.toolbar)
 static Row rows[MAX_ROWS]; static int nrows;      // the same as toolbar bytes (built at install)
-static int *modlist; static int nmodlist, modlist_cap;   // toolbar = true types not in a mod's row, by ID
-static Row pagerow;                // the "Mods" row as it is now (the current page)
+static int *modlist; static int nmodlist, modlist_cap;   // toolbar = true types not in a mod's row
+typedef struct { Row r; int page; int mod_first; } MGroup;   // a group on a mod page (page 1..)
+static MGroup *mgroups; static int nmgroups;
 static Row hostrow;                // Controls only: every host type in use
-static int page, npages;
+static int page, npages;           // page shown (0 = normal toolbar), number of mod pages
 static int rows_frozen;            // the first toolbar has been built
 static int render_ok;              // the renderer draws types 44..63 (and variants, see caves)
 static void *ui_toolbar, *ui_controls;   // last GameToolbarUi / Controls seen (for page flips)
+static VecVecU8 ui_saved; static int ui_saved_ok;   // the toolbar's own list while a mod page shows
 
 static int row_has(const VecVecU8 *v, const uint8_t *t, int n) {
     for (size_t i = 0; i < v->len; i++)
@@ -456,17 +466,25 @@ static void add_row(VecVecU8 *v, const uint8_t *t, int n) {
         if (!np) return;
         v->ptr = np; v->cap++;
     }
-    size_t cap = n > MAX_ROW_LEN ? (size_t)n : MAX_ROW_LEN;   // room for any page of the Mods row
+    size_t cap = n > MAX_ROW_LEN ? (size_t)n : MAX_ROW_LEN;
     uint8_t *g = game_alloc(cap);
     if (!g) return;
     memcpy(g, t, (size_t)n);
     v->ptr[v->len++] = (VecU8){ cap, g, (size_t)n };
 }
+static void free_groups(VecVecU8 *v) {
+    for (size_t i = 0; i < v->len; i++) if (v->ptr[i].cap) game_free(v->ptr[i].ptr);
+    if (v->cap) game_free(v->ptr);
+    *v = (VecVecU8){ 0, NULL, 0 };
+}
+// controls: 0 = a toolbar / player-rights list (page 0 only), 1 = Controls (everything).
 static void add_rows_to(VecVecU8 *v, int controls) {
-    if (!v || v->len > 64) return;
+    if (!v || v->len > 256) return;
     for (int r = 0; r < nrows; r++) add_row(v, rows[r].t, rows[r].n);
-    add_row(v, pagerow.t, pagerow.n);
-    if (controls) add_row(v, hostrow.t, hostrow.n);
+    if (controls) {
+        for (int g = 0; g < nmgroups; g++) add_row(v, mgroups[g].r.t, mgroups[g].r.n);
+        add_row(v, hostrow.t, hostrow.n);
+    }
     rows_frozen = 1;
 }
 static void add_rows(VecVecU8 *v) { add_rows_to(v, 0); }
@@ -474,13 +492,23 @@ static void *hk_toolbar(void *o, void *a, void *b, void *c, void *d, void *e) { 
 static void *hk_toolcfg(void *o, void *a, void *b, void *c, void *d, void *e) { orig_toolcfg(o, a, b, c, d, e); add_rows(o); return o; }
 static VecVecU8 *ctl_groups(void *ctl) { return (VecVecU8 *)((uint8_t *)ctl + 0x9e0); }
 #define UI_GROUPS 0x1e8            // GameToolbarUi: Vec<Vec<u8>> moved in by set_player_rights
-// set_player_rights(self, &rights): add the rows to the rights before the original copies them.
-HIDDEN void note_rights(void *self, void *rights) { ui_toolbar = self; add_rows(rights); }
+// Both live in one game object: Controls at +0x1e88 / +0x1e90, the toolbar at +0x6da0 / +0x6e00
+// (Linux / Windows). A page flip only touches the toolbar that belongs to the live Controls.
+#ifdef _WIN32
+#define UI_FROM_CTL 0x4f70
+#else
+#define UI_FROM_CTL 0x4f18
+#endif
+// set_player_rights(self, &rights): the toolbar frees its list and takes the rights' one, so a
+// list saved for a page flip is ours to free, and the toolbar is back on page 0.
+HIDDEN void note_rights(void *self, void *rights) {
+    if (ui_saved_ok) { free_groups(&ui_saved); ui_saved_ok = 0; }
+    page = 0;
+    ui_toolbar = self; add_rows(rights);
+}
 HIDDEN void note_crights(void *self, void *rights) { ui_controls = self; add_rows_to(rights, 1); }
 // quick_pick_arrow_type(self, type): it checks Controls' own group list.
 HIDDEN void note_qpick(void *ctl, unsigned type) { (void)type; ui_controls = ctl; add_rows_to(ctl_groups(ctl), 1); }
-// Controls keeps its own copy of the allowed-arrow groups and checks it when picking, placing,
-// pasting, copying and rotating; without the rows, pasted mod arrows are dropped.
 // Controls::update runs every frame, so the rows are (re)added there; a no-op once present.
 static void poll_page_keys(void);
 HIDDEN void note_controls(void *ctl) {
@@ -1396,56 +1424,53 @@ static void *hk_single(void *sel, uint64_t packed, void *a, void *b, void *c, vo
     return orig_single(sel, np, a, b, c, d);
 }
 
-// ---- the paged "Mods" row
+// ---- toolbar pages: page 0 the normal toolbar, pages 1..npages the mod types
 typedef void (*layout_fn)(void *);
-static void page_bytes(int p, Row *r) {
-    r->n = 0;
-    for (int i = p * MAX_ROW_LEN; i < nmodlist && r->n < MAX_ROW_LEN; i++) r->t[r->n++] = (uint8_t)L_byte(modlist[i]);
+HIDDEN int am_no_layout;           // harness: a fake toolbar, don't ask it to redraw
+static void page_groups(int p, VecVecU8 *v) {
+    *v = (VecVecU8){ 0, NULL, 0 };
+    for (int g = 0; g < nmgroups; g++) if (mgroups[g].page == p) add_row(v, mgroups[g].r.t, mgroups[g].r.n);
 }
-// Rewrite every row equal to the old page in a group list.
-static int rewrite_rows(VecVecU8 *v, const Row *old, const Row *nw) {
-    int k = 0;
-    if (!v || !v->ptr || v->len > 64 || !old->n) return 0;
-    for (size_t i = 0; i < v->len; i++) {
-        VecU8 *r = &v->ptr[i];
-        if (r->len != old->n || memcmp(r->ptr, old->t, old->n)) continue;
-        if (r->cap < nw->n) { uint8_t *g = game_realloc(r->ptr, MAX_ROW_LEN); if (!g) continue; r->ptr = g; r->cap = MAX_ROW_LEN; }
-        memcpy(r->ptr, nw->t, nw->n); r->len = nw->n; k++;
-    }
-    return k;
-}
-// Show page p of the Mods row: the toolbar's and Controls' copies change, the toolbar redraws.
+// Show page p (wrapping round): swap the toolbar's whole group list and let it redraw.
 HIDDEN int am_page_set(int p) {
-    if (npages < 2) return 0;
-    p = ((p % npages) + npages) % npages;
-    Row nw; page_bytes(p, &nw);
-    int ui = ui_toolbar ? rewrite_rows((VecVecU8 *)((uint8_t *)ui_toolbar + UI_GROUPS), &pagerow, &nw) : 0;
-    if (ui_controls) rewrite_rows(ctl_groups(ui_controls), &pagerow, &nw);
-    pagerow = nw; page = p;
-    if (ui && code_ok(F_LAYOUT)) ((layout_fn)(base + FN[F_LAYOUT].va))(ui_toolbar);
-    if (debug) logf_("Mods row: page %d of %d%s\n", p + 1, npages, ui ? "" : " (toolbar not seen yet)");
+    if (npages < 1) return 0;
+    p = ((p % (npages + 1)) + npages + 1) % (npages + 1);
+    if (p == page) return 1;
+    void *ui = ui_toolbar;
+    if (ui && ui_controls && (uint8_t *)ui != (uint8_t *)ui_controls + UI_FROM_CTL) {
+        static int warned; if (!warned++) logf_("toolbar pages: the toolbar is not where expected (%p, Controls %p); pages off\n", ui, ui_controls);
+        return 0;
+    }
+    if (ui) {
+        VecVecU8 *g = (VecVecU8 *)((uint8_t *)ui + UI_GROUPS);
+        if (page == 0) { ui_saved = *g; ui_saved_ok = 1; } else free_groups(g);
+        if (p == 0) { *g = ui_saved; ui_saved_ok = 0; } else page_groups(p, g);
+        if (!am_no_layout && code_ok(F_LAYOUT)) ((layout_fn)(base + FN[F_LAYOUT].va))(ui);
+    }
+    page = p;
+    if (debug) logf_("toolbar page %d of %d%s\n", p + 1, npages + 1, ui ? "" : " (toolbar not seen yet)");
     return 1;
 }
-// Jump to the page holding the first type of the next (dir > 0) or previous mod, wrapping round.
-static int mod_starts_at(int i) { return i == 0 || strcmp(tdef[modlist[i]].mod, tdef[modlist[i - 1]].mod) != 0; }
+// Shift: the first page of the next (dir > 0) or previous mod, page 0 counting as one stop.
 HIDDEN int am_page_next_mod(int dir) {
-    if (npages < 2) return 0;
-    int found = -1;
-    if (dir > 0) {
-        for (int i = (page + 1) * MAX_ROW_LEN; i < nmodlist && found < 0; i++) if (mod_starts_at(i)) found = i;
-        if (found < 0) found = 0;
-    } else {
-        for (int i = page * MAX_ROW_LEN - 1; i >= 0 && found < 0; i--) if (mod_starts_at(i)) found = i;
-        for (int i = nmodlist - 1; i >= 0 && found < 0; i--) if (mod_starts_at(i)) found = i;
-    }
-    return am_page_set(found / MAX_ROW_LEN);
+    if (npages < 1) return 0;
+    int stops[PAGE_GROUPS * 64 + 1], n = 0;
+    stops[n++] = 0;
+    for (int g = 0; g < nmgroups && n < (int)(sizeof stops / sizeof *stops); g++)
+        if (mgroups[g].mod_first && mgroups[g].page != stops[n - 1]) stops[n++] = mgroups[g].page;
+    int cur = 0;
+    for (int i = 0; i < n; i++) if (stops[i] <= page) cur = i;
+    if (dir > 0) return am_page_set(stops[(cur + 1) % n]);
+    // back: to the start of this mod if inside it, else the previous mod
+    if (stops[cur] < page) return am_page_set(stops[cur]);
+    return am_page_set(stops[(cur + n - 1) % n]);
 }
 // Keys (Windows build only, while the game window has focus): ] next page, [ previous page,
 // Shift+] / Shift+[ next / previous mod.
 static void poll_page_keys(void) {
 #ifdef _WIN32
     static int was_next, was_prev;
-    if (npages < 2) return;
+    if (npages < 1) return;
     HWND fg = GetForegroundWindow(); DWORD pid = 0;
     if (!fg) return;
     GetWindowThreadProcessId(fg, &pid);
@@ -1470,11 +1495,6 @@ static const uint8_t *sprite_of(int L) {
     for (int i = 0; i < nsprites; i++) if (sprites[i].type == L) return sprites[i].px;
     return NULL;
 }
-#ifdef _WIN32
-static void game_free(void *p) { HeapFree(GetProcessHeap(), 0, p); }
-#else
-static void game_free(void *p) { free(p); }
-#endif
 
 static void hk_tex(void *out, const uint8_t *bytes, size_t len, const char *name, size_t nl) {
     orig_tex(out, bytes, len, name, nl);
@@ -1922,8 +1942,8 @@ static void load_mods(void) {
 }
 
 // ------------------------------------------------------------------- init
-// After loading (and alias bytes): the mods' rows as toolbar bytes, then the paged "Mods" row with
-// every toolbar = true type the mods' rows don't hold, and Controls' hidden row of host types.
+// After loading (and alias bytes): the mods' rows as toolbar bytes, then the mod pages with every
+// toolbar = true type the mods' rows don't hold, and Controls' hidden row of host types.
 static void finish_rows(void) {
     int skipped = 0;
     nrows = 0;
@@ -1940,12 +1960,40 @@ static void finish_rows(void) {
         if (!dup) modlist[keep++] = L;
     }
     nmodlist = keep;
-    npages = (nmodlist + MAX_ROW_LEN - 1) / MAX_ROW_LEN;
-    page = 0; page_bytes(0, &pagerow);
+    // group by mod (mods in the order of their first ID), IDs ascending within a mod
+    for (int i = 1; i < nmodlist; i++) {          // stable insertion sort on (first ID of mod, ID)
+        int L = modlist[i], j = i;
+        int first = L; for (int k = 0; k < nmodlist; k++) if (modlist[k] < first && !strcmp(tdef[modlist[k]].mod, tdef[L].mod)) first = modlist[k];
+        while (j > 0) {
+            int M = modlist[j - 1], fm = M;
+            for (int k = 0; k < nmodlist; k++) if (modlist[k] < fm && !strcmp(tdef[modlist[k]].mod, tdef[M].mod)) fm = modlist[k];
+            if (fm < first || (fm == first && M < L)) break;
+            modlist[j] = M; j--;
+        }
+        modlist[j] = L;
+    }
+    // groups of up to 5, a new one for each mod; a mod starts a new page if it would fit on one
+    // but not in what is left of the current page
+    free(mgroups); mgroups = calloc((size_t)nmodlist + 1, sizeof *mgroups); nmgroups = 0; npages = 0;
+    int used = PAGE_GROUPS;                         // groups used on the current page
+    for (int i = 0; i < nmodlist && mgroups; ) {
+        int j = i; while (j < nmodlist && !strcmp(tdef[modlist[j]].mod, tdef[modlist[i]].mod)) j++;
+        int need = (j - i + GROUP_SLOTS - 1) / GROUP_SLOTS;
+        if (used + (need <= PAGE_GROUPS ? need : 1) > PAGE_GROUPS) { npages++; used = 0; }
+        for (int k = i; k < j; k += GROUP_SLOTS) {
+            if (used == PAGE_GROUPS) { npages++; used = 0; }
+            MGroup *g = &mgroups[nmgroups++];
+            g->page = npages; g->mod_first = k == i; g->r.n = 0;
+            for (int m = k; m < j && m < k + GROUP_SLOTS; m++) g->r.t[g->r.n++] = (uint8_t)L_byte(modlist[m]);
+            used++;
+        }
+        i = j;
+    }
+    page = 0;
     hostrow.n = 0;
     for (int h = AM_FIRST_MOD; h < AM_NTYPES; h++) if (host_live[h]) hostrow.t[hostrow.n++] = (uint8_t)h;
     if (skipped) logf_("%d toolbar slot(s) left out: those variant types have no picture slot (see above)\n", skipped);
-    if (npages > 1) logf_("Mods row: %d types on %d pages (] / [ next / previous page, Shift for the next / previous mod; Windows build)\n", nmodlist, npages);
+    if (npages) logf_("toolbar: %d mod type(s) in %d group(s) on %d mod page(s) after the normal toolbar (] / [ next / previous page, Shift: next / previous mod; Windows build)\n", nmodlist, nmgroups, npages);
 }
 
 // Verify everything, then hook. Returns quietly (mod disabled) on any mismatch.

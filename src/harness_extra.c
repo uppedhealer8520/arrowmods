@@ -189,20 +189,27 @@ static void show_L(int t, const int (*c)[2], int n) {
     printf("\n");
 }
 static void many(void) {
+    {   // the game's own default toolbar (through the hook, so the mods' rows come after it)
+        VecVecU8 d = {0};
+        ((fn6)(base + FN[F_TOOLBAR].va))(&d, 0, 0, 0, 0, 0);
+        printf("default toolbar (%zu groups):", d.len);
+        for (size_t i = 0; i < d.len; i++) { printf(" ["); for (size_t j = 0; j < d.ptr[i].len; j++) printf("%s%d", j ? "," : "", d.ptr[i].ptr[j]); printf("]"); }
+        printf("\n");
+    }
     static const char *keys[] = { "m_bulk:t1", "m_bulk:t19", "m_bulk:t20", "m_bulk:t21", "m_bulk:t22", "m_bulk:t25",
-                                  "m_bulk:t26", "m_bulk:t30", "n_js:first", "n_js:second", "n_js:third", "old:gone" };
+                                  "m_bulk:t26", "m_bulk:t45", "n_js:first", "n_js:second", "n_js:third", "old:gone" };
     for (int i = 0; i < 12; i++) {
         int L = am_type_lookup(keys[i]);
         printf("%-12s L %-3d host %-3d variant %d byte %d\n", keys[i], L, L ? L_host(L) : 0, L ? L_var(L) : 0, L ? L_byte(L) : 0);
     }
-    printf("atlas rows %d, variants drawn %d, aliases ok %d, pages %d, page row:", atlas_rows, variants_drawn, aliases_ok, npages);
-    for (int i = 0; i < pagerow.n; i++) printf(" %d", pagerow.t[i]);
+    printf("atlas rows %d, variants drawn %d, aliases ok %d, mod pages %d, groups:", atlas_rows, variants_drawn, aliases_ok, npages);
+    for (int g = 0; g < nmgroups; g++) { printf(" p%d%s[", mgroups[g].page, mgroups[g].mod_first ? "*" : ""); for (int i = 0; i < mgroups[g].r.n; i++) printf("%s%d", i ? "," : "", mgroups[g].r.t[i]); printf("]"); }
     printf("\nhost row:");
     for (int i = 0; i < hostrow.n; i++) printf(" %d", hostrow.t[i]);
     printf("\n");
     // hover text for toolbar bytes: a host (variant 0), aliases, the "unknown variant" byte
     {
-        int bytes[] = { 44, 65, 67, 78, 79, B_UNKNOWN };
+        int bytes[] = { 44, 65, 67, 93, 94, B_UNKNOWN };
         for (int k = 0; k < 6; k++) for (int f = 0; f < 2; f++) {
             static const char *fk[] = { "name", "activation" };
             uint64_t o[3] = {0};
@@ -213,7 +220,7 @@ static void many(void) {
     }
     // the sprite byte the renderer gets for a cell (encode_chunk_arrow_instance, through the cave)
     {
-        int Ls[] = { 1, 44, 63, 64, 67, 75, 77 };
+        int Ls[] = { 1, 44, 63, 64, 67, 90, 92 };
         uint8_t info[64] = {0};
         printf("encoded sprite byte:");
         for (int k = 0; k < 7; k++) {
@@ -229,7 +236,7 @@ static void many(void) {
     }
     // picking a toolbar byte: what SelectedMap gets
     {
-        int bytes[] = { 1, 44, 65, 67, 78 };
+        int bytes[] = { 1, 44, 65, 67, 93 };
         printf("picked:");
         for (int k = 0; k < 5; k++) {
             uint64_t pk = am_unalias_packed(((uint64_t)bytes[k] << 16) | (1ull << 24));
@@ -248,7 +255,7 @@ static void many(void) {
         ((tex_fn)(base + FN[F_TEX].va))(out, atlas, 0x1ed1b, "atlas.png", 9);
         ImageBuf *im = (ImageBuf *)out;
         printf("atlas %ux%u:", im->w, im->h);
-        int bytes[] = { 44, 45, 64, 65, 67, 76, 78, 79 };
+        int bytes[] = { 44, 45, 64, 65, 67, 91, 93, 94 };
         for (int k = 0; k < 8; k++) {
             int idx = bytes[k] - 1, x0 = (idx % 8) * CELL, y0 = (idx / 8) * CELL;
             unsigned a = 0, r = 0, g = 0, b = 0;
@@ -262,25 +269,36 @@ static void many(void) {
         }
         printf("\n");
     }
-    // toolbar rows: a fake group list as the toolbar gets it, and as Controls gets it
+    // toolbar pages: a fake game object with Controls and the toolbar at their offsets
     {
-        VecU8 g0 = { 2, game_alloc(2), 2 }; g0.ptr[0] = 1; g0.ptr[1] = 2;
-        VecVecU8 v = { 1, game_alloc(sizeof(VecU8)), 1 }; v.ptr[0] = g0;
-        static uint8_t ctl[0x1000]; memset(ctl, 0, sizeof ctl);
-        VecVecU8 *cv = (VecVecU8 *)(ctl + 0x9e0);
-        add_rows(&v); add_rows_to(cv, 1); add_rows_to(cv, 1);
-        void (*pr)(const char *, VecVecU8 *) = NULL; (void)pr;
 #define PRINT_ROWS(tag, vv) do { printf("%s:", tag); for (size_t i = 0; i < (vv)->len; i++) { printf(" ["); for (size_t j = 0; j < (vv)->ptr[i].len; j++) printf("%s%d", j ? "," : "", (vv)->ptr[i].ptr[j]); printf("]"); } printf("\n"); } while (0)
-        PRINT_ROWS("toolbar rows", &v);
-        PRINT_ROWS("controls rows", cv);
-        void *saved = ui_toolbar; ui_toolbar = NULL; ui_controls = ctl;
-        am_page_set(1); PRINT_ROWS("page 2, controls", cv);
-        am_page_set(2); PRINT_ROWS("page 3", cv);
-        am_page_set(3); PRINT_ROWS("page 4 = page 1", cv);
-        am_page_next_mod(1); printf("next mod -> page %d\n", page + 1);
-        am_page_next_mod(1); printf("next mod -> page %d\n", page + 1);
-        am_page_next_mod(-1); printf("previous mod -> page %d\n", page + 1);
-        am_page_set(0); ui_toolbar = saved; ui_controls = NULL;
+        static uint8_t obj[0x8000]; memset(obj, 0, sizeof obj);
+        uint8_t *ctl = obj + 0x1000, *ui = ctl + UI_FROM_CTL;
+        VecVecU8 *cv = ctl_groups(ctl), *uv = (VecVecU8 *)(ui + UI_GROUPS);
+        VecVecU8 rights = { 0, NULL, 0 }; uint8_t g0[] = { 1, 2 }; add_row(&rights, g0, 2);
+        void *saved_ui = ui_toolbar, *saved_ctl = ui_controls;
+        note_rights(ui, &rights); *uv = rights;          // what set_player_rights does
+        VecVecU8 crights = { 0, NULL, 0 }; add_row(&crights, g0, 2);
+        note_crights(ctl, &crights); *cv = crights;
+        note_controls(ctl);
+        am_no_layout = 1;
+        PRINT_ROWS("page 1 (normal toolbar)", uv);
+        PRINT_ROWS("controls (always)", cv);
+        for (int i = 0; i < npages + 1; i++) { am_page_set(page + 1); printf("] -> page %d: ", page + 1); PRINT_ROWS("toolbar", uv); }
+        am_page_set(page - 1); printf("[ -> page %d: ", page + 1); PRINT_ROWS("toolbar", uv);
+        PRINT_ROWS("controls after flips", cv);
+        am_page_set(0);
+        for (int i = 0; i < 3; i++) { am_page_next_mod(1); printf("Shift+] -> page %d\n", page + 1); }
+        for (int i = 0; i < 3; i++) { am_page_next_mod(-1); printf("Shift+[ -> page %d\n", page + 1); }
+        am_page_set(2);
+        VecVecU8 r2 = { 0, NULL, 0 }; add_row(&r2, g0, 2);
+        free_groups(uv); note_rights(ui, &r2); *uv = r2;   // new rights while on a mod page
+        printf("new rights on a mod page -> page %d: ", page + 1); PRINT_ROWS("toolbar", uv);
+        am_page_set(1); am_page_set(0); PRINT_ROWS("and back", uv);
+        uint8_t other[0x8000]; memset(other, 0, sizeof other);
+        ui_controls = other + 0x1000;                      // Controls of another game object
+        printf("flip with a foreign toolbar: %d (page %d)\n", am_page_set(1), page + 1);
+        am_no_layout = 0; ui_toolbar = saved_ui; ui_controls = saved_ctl;
     }
     // behaviour per variant: same host 44, three variants with different rules; fed from the left
     for (int i = 0; i < 3; i++) step();

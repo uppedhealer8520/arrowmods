@@ -61,7 +61,7 @@ lin "$WORK/t50"  AM_EXTRA=1 AM_T50=1 | clean | grep -v "load_preview out" > "$WO
 # many: variant types (the pre-seeded arrowmods.ids keeps an old ID reserved)
 mkdir -p "$WORK/many"; cp -r tests/many/. "$WORK/many/"
 lin "$WORK/many" AM_EXTRA=1 AM_MANY=1 | clean > "$WORK/many.txt"; check many "$WORK/many.txt"
-grep -E "^\[|variant types|Mods row|left out|picture slots" "$WORK/many/arrowmods.log" | clean > "$WORK/many_log.txt"
+grep -E "^\[|variant types|^toolbar:|left out|picture slots" "$WORK/many/arrowmods.log" | clean > "$WORK/many_log.txt"
 cat "$WORK/many/arrowmods.ids" >> "$WORK/many_log.txt"; check many_log "$WORK/many_log.txt"
 rm -rf "$WORK/many2"; mkdir -p "$WORK/many2"; cp -r tests/many/. "$WORK/many2/"
 lin "$WORK/many2" AM_EXTRA=1 AM_MANY=1 AM_MANYSAVE=1 | clean | grep -v "load_preview out" | sed -n '/^== save and load/,$p' > "$WORK/many_save.txt"; check many_save "$WORK/many_save.txt"
