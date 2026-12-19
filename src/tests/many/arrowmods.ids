@@ -1,0 +1,2 @@
+# arrowmods: arrow type IDs given to mods. Keep this file, or maps using mod arrows lose them.
+old:gone = 50

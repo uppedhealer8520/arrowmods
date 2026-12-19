@@ -1,0 +1,10 @@
+== save and load back (variants are kept)
+saved: 2 chunks, 83 bytes (count field 0)
+loaded: (1,0) L44 e0 rot 1
+loaded: (1,4) L64 e0 rot 1
+loaded: (1,8) L65 e0 rot 1
+loaded: (1,20) L69 e3 rot 1
+loaded: (1,24) L70 e0 rot 1
+loaded: (2,24) L77 e7 rot 1
+loaded: (1,28) L69 e12 rot 1
+loaded: (2,28) L76 e0 rot 1

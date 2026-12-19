@@ -10,6 +10,9 @@
 #   api2      API 2 test mods (tests/mods) + greenarrows: new types, claims, late phase, JS, Python,
 #             C++ plugin, names, priority
 #   t50       types 44/50/63: place, tick, save, load (Linux only)
+#   many      tests/many (2.4): more than 20 mod types in one shared pool (variant types): IDs,
+#             arrowmods.ids, names, sprite bytes, atlas, toolbar pages, picking, behaviour per
+#             variant; many_save (Linux only) saves the map and loads it back
 #   sandbox   tests/sandbox: Lua / Python / JS mods try to escape (files, OS, raw memory, native
 #             code); every attempt must fail. A native plugin not in arrowmods-trust.txt must not load.
 set -u
@@ -55,6 +58,13 @@ grep -E "pusher|watch|twin|late ran|on_tick reached|relay id|relay hit|pulse id|
 check api2_log "$WORK/api2_log.txt"
 mkdir -p "$WORK/t50"
 lin "$WORK/t50"  AM_EXTRA=1 AM_T50=1 | clean | grep -v "load_preview out" > "$WORK/t50.txt"; check t50 "$WORK/t50.txt"
+# many: variant types (the pre-seeded arrowmods.ids keeps an old ID reserved)
+mkdir -p "$WORK/many"; cp -r tests/many/. "$WORK/many/"
+lin "$WORK/many" AM_EXTRA=1 AM_MANY=1 | clean > "$WORK/many.txt"; check many "$WORK/many.txt"
+grep -E "^\[|variant types|Mods row|left out|picture slots" "$WORK/many/arrowmods.log" | clean > "$WORK/many_log.txt"
+cat "$WORK/many/arrowmods.ids" >> "$WORK/many_log.txt"; check many_log "$WORK/many_log.txt"
+rm -rf "$WORK/many2"; mkdir -p "$WORK/many2"; cp -r tests/many/. "$WORK/many2/"
+lin "$WORK/many2" AM_EXTRA=1 AM_MANY=1 AM_MANYSAVE=1 | clean | grep -v "load_preview out" | sed -n '/^== save and load/,$p' > "$WORK/many_save.txt"; check many_save "$WORK/many_save.txt"
 # sandbox: escapes logged by the test mods, plus the untrusted native plugin (same e_native)
 mkdir -p "$WORK/sb/mods"; cp -r tests/sandbox/. "$WORK/sb/mods/"; cp -r tests/mods/e_native "$WORK/sb/mods/"
 rm -f "$WORK/sb/mods/e_native/plugin.dll" "$WORK/sb/mods/e_native/plugin.cpp"
@@ -70,6 +80,7 @@ if [ $win = 1 ]; then
         mkdir -p "$WORK/win/mods"; [ -n "$mods" ] && cp -r "$mods"/. "$WORK/win/mods/"
         cp "$SRC/build/windows-harness/dwmapi.dll" "$WORK/win/"
         echo e_native > "$WORK/win/arrowmods-trust.txt"
+        case " $* " in *AM_IDS_SEED=1*) cp "$SRC/tests/many/arrowmods.ids" "$WORK/win/";; esac   # many: pre-seeded IDs
         (cd "$WORK/win" && env "$@" WINEDLLOVERRIDES="dwmapi=n,b" WINEDEBUG=-all timeout 300 wine "Logic Arrows.exe" >/dev/null 2>&1)
         tr -d '\r' < "$WORK/win/harness_out.txt" | clean > "$out"
     }
@@ -77,7 +88,8 @@ if [ $win = 1 ]; then
     winrun "$WORK/green/mods" "$WORK/w_extra.txt" AM_EXTRA=1
     mkdir -p "$WORK/wapi"; cp -r tests/mods/. mods/greenarrows "$WORK/wapi/"; rm -f "$WORK/wapi/e_native/plugin.so" "$WORK/wapi/e_native/plugin.cpp"
     winrun "$WORK/wapi" "$WORK/w_api2.txt" AM_EXTRA=1 AM_API2=1
-    for s in main extra api2; do
+    winrun "$SRC/tests/many/mods" "$WORK/w_many.txt" AM_EXTRA=1 AM_MANY=1 AM_IDS_SEED=1
+    for s in main extra api2 many; do
         if diff -q "$WORK/$s.txt" "$WORK/w_$s.txt" >/dev/null; then echo "ok    win $s (== Linux)"
         else echo "FAIL  win $s"; diff "$WORK/$s.txt" "$WORK/w_$s.txt" | head -10; fail=1; fi
     done

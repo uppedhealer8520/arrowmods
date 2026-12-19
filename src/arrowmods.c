@@ -50,7 +50,7 @@
 #define STB_IMAGE_IMPLEMENTATION
 #include "stb_image.h"
 
-#define AM_VERSION "2.3"
+#define AM_VERSION "2.4"
 
 enum { T_NORMAL = 1, T_PROJECTILE = 31, T_DETECTOR = 32, T_SCRIPT = 33, T_MESSAGE = 34, T_FLASH = 35,
        T_PISTON = 36, T_SWAP = 37, T_ROTATOR = 38, T_MIRROR = 39, T_RECEIVER = 40, T_SENDER = 41 };
@@ -62,8 +62,21 @@ typedef struct {
     AmCb tick, late;        // per-arrow callbacks (phase 3 and phase 5)
     char name[48], mod[64], key[48], desc[256];
 } TypeDef;
-static TypeDef tdef[AM_NTYPES];
-static int managed(unsigned t) { return t < AM_NTYPES && tdef[t].kind != K_NONE; }
+static TypeDef tdef[AM_MAXTYPES];           // by logical ID (see am_api.h)
+static int host_live[AM_NTYPES];             // host 44..63: number of defined logical types on it
+// Is a cell of this type byte driven by a mod?
+static int managed(unsigned t) {
+    if (t >= AM_NTYPES) return 0;
+    return t >= AM_FIRST_MOD ? host_live[t] > 0 : tdef[t].kind != K_NONE;
+}
+// Logical IDs: a host cell (44..63) keeps its variant in the high byte of extra.
+static int L_host(int L) { return L < AM_FIRST_MOD ? L : AM_FIRST_MOD + (L - AM_FIRST_MOD) % AM_NHOST; }
+static int L_var(int L)  { return L < AM_FIRST_MOD ? 0 : (L - AM_FIRST_MOD) / AM_NHOST; }
+static int is_host(unsigned t) { return t >= AM_FIRST_MOD && t < AM_NTYPES; }
+// Logical ID of a 12-byte cell record (R_EXTRA = 0, R_TYPE = 2)
+static int rec_logical(const uint8_t *r) { return is_host(r[2]) ? r[2] + r[1] * AM_NHOST : r[2]; }
+// The part of extra a mod sees: the low byte for mod types, all 16 bits for game types
+static int rec_extra(const uint8_t *r) { return is_host(r[2]) ? r[0] : *(const uint16_t *)r; }
 
 // ------------------------------------------------------------- game functions
 // Hooked functions list the exact prologue bytes that get moved into the trampoline (whole
@@ -92,6 +105,8 @@ enum {
     F_BLOCKED,   // chunk_updates::is_cell_blocked_by_active_blocker(map,x,y)
     F_DESC,      // i18n::arrow_description_text_opt(sret Option<String>, lang, key, key_len, type)
     F_PROJ,      // chunk_updates::projectile_incoming(map, chunk, x, y, amount)
+    F_SINGLE,    // SelectedMap::set_single_arrow_with_payloads(sel, packed cell, a, b): picking a type
+    F_LAYOUT,    // GameToolbarUi::refresh_layout(self): rebuilds the toolbar slots and icons
     F_COUNT
 };
 typedef struct { uint32_t va; uint8_t n; uint8_t b[24]; } Fn;
@@ -128,6 +143,8 @@ static const Fn FN[F_COUNT] = {
     [F_BLOCKED]   = {0x8f18a0, 16, {W12,0x48,0x81,0xec,0xb8}},
     [F_DESC]      = {0x7bfdb0, 19, {0x55,0x56,0x57,0x53,0x48,0x81,0xec,0x88,0x00,0x00,0x00,0x48,0x8d,0xac,0x24,0x80,0x00,0x00,0x00}},
     [F_PROJ]      = {0x8e1f60, 21, {0x55,0x56,0x57,0x53,0x48,0x83,0xec,0x48,0x48,0x8d,0x6c,0x24,0x40,0x48,0xc7,0x45,0x00,0xfe,0xff,0xff,0xff}},
+    [F_SINGLE]    = {0x8c2f40, 19, WBIG(0xa8, 0x00)},
+    [F_LAYOUT]    = {0x5098d0, 19, WBIG(0xa8, 0x00)},
 };
 #define VA_RULES 0x540ad50   // send_rule_table: [SendRuleDirections; 44] (42 bytes each)
 // Renderer type limit: "mov $26,reg; cmp $43,%al; ja" draws every type above 43 as type 26.
@@ -168,6 +185,8 @@ static const Fn FN[F_COUNT] = {
     [F_DESC]      = {0x475e9a0, 17, {0x55,0x41,0x57,0x41,0x56,0x41,0x54,0x53,0x48,0x83,0xec,0x50,0x89,0xf5,0x49,0x89,0xfe}},
     // ends with jne rel32 (6 bytes): hook() rewrites it in the trampoline
     [F_PROJ]      = {0x487e850, 19, {0x41,0x57,0x41,0x56,0x41,0x54,0x53,0x50,0x48,0x83,0x7e,0x10,0x00,0x0f,0x85,0x2d,0x01,0x00,0x00}},
+    [F_SINGLE]    = {0x4863280, 17, PRO_BIG(0x98, 0x00)},
+    [F_LAYOUT]    = {0x45639a0, 10, {L10}},
 };
 #define VA_RULES 0x54c8210   // send_rule_table: [SendRuleDirections; 44] (42 bytes each)
 #define RENDER_PATCHES \
@@ -404,51 +423,73 @@ static void *hook(int id, void *repl, const char *name) {
 #endif
 
 // --------------------------------------------------------------- toolbar rows
-// Rows added to every toolbar group list the game builds: the green row, the "Mods" row (types
-// mods defined with toolbar = true) and any rows mods asked for.
+// Rows added to every toolbar group list the game builds: the rows mods asked for, then the paged
+// "Mods" row (types defined with toolbar = true). A toolbar slot is one byte: a game type, a host
+// type 44..63 (variant 0 of that host) or an alias byte 65..254 that stands for one variant type
+// (see "Variant types" below). Controls' own list also gets a hidden row with every host type in
+// use, so arrows of any variant can be copied, pasted and rotated.
 typedef struct { size_t cap; uint8_t *ptr; size_t len; } VecU8;
 typedef struct { size_t cap; VecU8 *ptr; size_t len; } VecVecU8;
 #define MAX_ROWS 12
 #define MAX_ROW_LEN 16
-typedef struct { uint8_t t[MAX_ROW_LEN]; uint8_t n; } Row;
-static Row rows[MAX_ROWS]; static int nrows;
-static Row modrow;                 // the "Mods" row (types defined with toolbar = true), added last
-static int rows_frozen;            // the first toolbar has been built: rows can't change any more
-static int render_ok;              // the renderer draws types 44..63
+typedef struct { uint8_t t[24]; uint8_t n; } Row;          // up to MAX_ROW_LEN; hostrow up to 20
+typedef struct { int t[MAX_ROW_LEN]; uint8_t n; } LRow;   // a mod's row, by logical ID
+static LRow urows[MAX_ROWS]; static int nurows;   // rows mods asked for (arrows.toolbar)
+static Row rows[MAX_ROWS]; static int nrows;      // the same as toolbar bytes (built at install)
+static int *modlist; static int nmodlist, modlist_cap;   // toolbar = true types not in a mod's row, by ID
+static Row pagerow;                // the "Mods" row as it is now (the current page)
+static Row hostrow;                // Controls only: every host type in use
+static int page, npages;
+static int rows_frozen;            // the first toolbar has been built
+static int render_ok;              // the renderer draws types 44..63 (and variants, see caves)
+static void *ui_toolbar, *ui_controls;   // last GameToolbarUi / Controls seen (for page flips)
 
-static void add_rows(VecVecU8 *v) {
-    if (!v || v->len > 64) return;
-    for (int r = 0; r < nrows; r++) {
-        int have = 0;
-        for (size_t i = 0; i < v->len && !have; i++)
-            if (v->ptr[i].len == rows[r].n && memcmp(v->ptr[i].ptr, rows[r].t, rows[r].n) == 0) have = 1;
-        if (have) continue;
-        if (v->len == v->cap) {
-            VecU8 *np = v->cap ? game_realloc(v->ptr, (v->cap + 1) * sizeof *np) : game_alloc(sizeof *np);
-            if (!np) return;
-            v->ptr = np; v->cap++;
-        }
-        uint8_t *g = game_alloc(rows[r].n);
-        if (!g) return;
-        memcpy(g, rows[r].t, rows[r].n);
-        v->ptr[v->len++] = (VecU8){ rows[r].n, g, rows[r].n };
+static int row_has(const VecVecU8 *v, const uint8_t *t, int n) {
+    for (size_t i = 0; i < v->len; i++)
+        if (v->ptr[i].len == (size_t)n && memcmp(v->ptr[i].ptr, t, (size_t)n) == 0) return 1;
+    return 0;
+}
+static void add_row(VecVecU8 *v, const uint8_t *t, int n) {
+    if (!n || row_has(v, t, n)) return;
+    if (v->len == v->cap) {
+        VecU8 *np = v->cap ? game_realloc(v->ptr, (v->cap + 1) * sizeof *np) : game_alloc(sizeof *np);
+        if (!np) return;
+        v->ptr = np; v->cap++;
     }
+    size_t cap = n > MAX_ROW_LEN ? (size_t)n : MAX_ROW_LEN;   // room for any page of the Mods row
+    uint8_t *g = game_alloc(cap);
+    if (!g) return;
+    memcpy(g, t, (size_t)n);
+    v->ptr[v->len++] = (VecU8){ cap, g, (size_t)n };
+}
+static void add_rows_to(VecVecU8 *v, int controls) {
+    if (!v || v->len > 64) return;
+    for (int r = 0; r < nrows; r++) add_row(v, rows[r].t, rows[r].n);
+    add_row(v, pagerow.t, pagerow.n);
+    if (controls) add_row(v, hostrow.t, hostrow.n);
     rows_frozen = 1;
 }
+static void add_rows(VecVecU8 *v) { add_rows_to(v, 0); }
 static void *hk_toolbar(void *o, void *a, void *b, void *c, void *d, void *e) { orig_toolbar(o, a, b, c, d, e); add_rows(o); return o; }
 static void *hk_toolcfg(void *o, void *a, void *b, void *c, void *d, void *e) { orig_toolcfg(o, a, b, c, d, e); add_rows(o); return o; }
+static VecVecU8 *ctl_groups(void *ctl) { return (VecVecU8 *)((uint8_t *)ctl + 0x9e0); }
+#define UI_GROUPS 0x1e8            // GameToolbarUi: Vec<Vec<u8>> moved in by set_player_rights
 // set_player_rights(self, &rights): add the rows to the rights before the original copies them.
-HIDDEN void note_rights(void *self, void *rights) { (void)self; add_rows(rights); }
+HIDDEN void note_rights(void *self, void *rights) { ui_toolbar = self; add_rows(rights); }
+HIDDEN void note_crights(void *self, void *rights) { ui_controls = self; add_rows_to(rights, 1); }
 // quick_pick_arrow_type(self, type): it checks Controls' own group list.
-HIDDEN void note_qpick(void *ctl, unsigned type) {
-    if (managed(type & 0xff)) add_rows((VecVecU8 *)((uint8_t *)ctl + 0x9e0));
-}
+HIDDEN void note_qpick(void *ctl, unsigned type) { (void)type; ui_controls = ctl; add_rows_to(ctl_groups(ctl), 1); }
 // Controls keeps its own copy of the allowed-arrow groups and checks it when picking, placing,
 // pasting, copying and rotating; without the rows, pasted mod arrows are dropped.
 // Controls::update runs every frame, so the rows are (re)added there; a no-op once present.
-HIDDEN void note_controls(void *ctl) { add_rows((VecVecU8 *)((uint8_t *)ctl + 0x9e0)); }
+static void poll_page_keys(void);
+HIDDEN void note_controls(void *ctl) {
+    ui_controls = ctl;
+    poll_page_keys();
+    add_rows_to(ctl_groups(ctl), 1);
+}
 NOTIFY_STUB(stub_rights,  note_rights,   orig_rights)
-NOTIFY_STUB(stub_crights, note_rights,   orig_crights)
+NOTIFY_STUB(stub_crights, note_crights,  orig_crights)
 NOTIFY_STUB(stub_qpick,   note_qpick,    orig_qpick)
 NOTIFY_STUB(stub_ctlupd,  note_controls, orig_ctlupd)
 
@@ -477,8 +518,10 @@ static void apply_rule_patches(void) {
 static struct { uint32_t k, gen; uint8_t *c; } cc[CC_N];
 static uint32_t cc_gen = 1;
 static void *memo_map; static uint8_t *memo_ctrl; static size_t memo_items;
-typedef struct { char k[128]; uint8_t id; } RegEnt;
-static RegEnt reg[AM_NTYPES];      // ID registry (see "ID registry" below)
+typedef struct { char k[128]; int id; } RegEnt;
+#define NREG (AM_MAXTYPES - AM_FIRST_MOD)
+static RegEnt reg[NREG];           // ID registry (see "ID registry" below)
+static int16_t reg_of_id[AM_MAXTYPES];   // registry index + 1 per ID, 0 = free
 static void memo_reset(void) { memo_map = NULL; }
 
 static uint8_t *chunk_lookup(void *map, int32_t cx, int32_t cy);
@@ -675,6 +718,7 @@ static void refresh(MapSt *m) {
 // Engine write points. set_arrow_type_and_data adds a managed arrow to its map's list directly;
 // bulk operations make every map rescan on its next tick.
 HIDDEN void note_set_type(void *map, int32_t x, int32_t y, uint32_t type) {
+    if ((type & 0xff) >= AM_NTYPES) { static int warned; if (!warned++) logf_("warning: type byte %u placed at (%d,%d)\n", type & 0xff, x, y); }
     if (!managed(type & 0xff)) return;
     LOCK();
     MapSt *m = map_find(map);
@@ -850,8 +894,9 @@ static int q_push(uint8_t op, int32_t x, int32_t y, int a, int b, int c, int d) 
 }
 static int present_at(int32_t x, int32_t y) { return read_cell(cur_map, x, y).present; }
 HIDDEN int am_q_set(int32_t x, int32_t y, int type, int rot, int flip, int extra) {
-    if (!cur_map || type < 1 || type >= AM_NTYPES || !in_bounds(cur_map, x, y) || claimed_at(x, y)) return 0;
+    if (!cur_map || type < 1 || type >= AM_MAXTYPES || !in_bounds(cur_map, x, y) || claimed_at(x, y)) return 0;
     claim(x, y);
+    if (type >= AM_FIRST_MOD) { extra = (L_var(type) << 8) | (extra & 0xff); type = L_host(type); }
     return q_push(Q_SET, x, y, type, rot & 3, flip & 1, extra & 0xffff);
 }
 HIDDEN int am_q_remove(int32_t x, int32_t y) {
@@ -900,7 +945,9 @@ HIDDEN int am_get(int32_t x, int32_t y, AmCell *c) {
     if (!cur_map) return 0;
     Cell k = read_cell(cur_map, x, y);
     if (!k.present) return 0;
-    c->present = 1; c->type = k.type; c->rot = k.rot; c->flip = k.flip; c->signal = k.sig; c->extra = k.extra;
+    c->present = 1; c->rot = k.rot; c->flip = k.flip; c->signal = k.sig;
+    if (is_host(k.type)) { c->type = k.type + (k.extra >> 8) * AM_NHOST; c->extra = k.extra & 0xff; }
+    else { c->type = k.type; c->extra = k.extra; }
     return 1;
 }
 // Engine senders, plus sends already applied for next tick (a mod's send into a managed arrow).
@@ -944,7 +991,10 @@ static void apply_edits(void *map, uint32_t tick) {
         case Q_REMOVE: if (t) g_remove(map, e->x, e->y, 0); break;
         case Q_ROT:    if (t) g_set_rot(map, e->x, e->y, e->a, 0); break;
         case Q_FLIP:   if (t) g_set_flip(map, e->x, e->y, e->a, 0); break;
-        case Q_EXTRA:  if (t) g_set_extra(map, e->x, e->y, e->a, 0); break;
+        case Q_EXTRA:          // a mod type keeps its variant (high byte); it sets the low byte
+            if (is_host(t)) { uint8_t *r = rec_at(map, e->x, e->y); if (r) g_set_extra(map, e->x, e->y, (r[1] << 8) | (e->a & 0xff), 0); }
+            else if (t) g_set_extra(map, e->x, e->y, e->a, 0);
+            break;
         case Q_SIGNAL: if (t) g_set_sig(map, e->x, e->y, e->a); break;
         case Q_SEND:
             if (managed(t)) { St *s = st_find(map, e->x, e->y); if (s) s->push_tick = tick + 1; }
@@ -991,13 +1041,14 @@ static void call_global(const AmCb *c, uint32_t tick) {
     else if (c->engine == AM_JS) am_js_global(c->ref, tick);
     else if (c->engine == AM_PY) am_py_global(c->ref, tick);
 }
+static int any_late_type;           // some defined type has a late callback (set after loading)
 // Global callbacks: arrows.on_tick (phase 3) and arrows.on_late (phase 5)
 #define MAX_GCB 64
 static AmCb gcb[MAX_GCB], lcb[MAX_GCB]; static int ngcb, nlcb;
 
 // Send rules for mod types 44..63 (the game's table stops at 43): target codes per orientation
 // (rotation * 2 + flip). A powered arrow of such a type sends into its targets (arriving next tick).
-static struct { uint8_t set, n, code[8][4]; } soft_rule[AM_NTYPES];
+static struct { uint8_t set, n, code[8][4]; } soft_rule[AM_MAXTYPES];
 
 // Before the engine runs tick N: work out which managed arrows receive a signal on tick N (from
 // the state the engine is about to send from) and let firing detectors send.
@@ -1035,18 +1086,19 @@ static void post_tick(void *map) {
         St *s = p.s;
         uint8_t *r = rec_at(map, p.x, p.y);
         if (!s || !r || r[R_TYPE] != s->type || s->ptick != m->tick) continue;
-        const TypeDef *d = &tdef[s->type];
+        int L = rec_logical(r);
+        const TypeDef *d = &tdef[L];
         {
             if (d->kind != K_SCRIPT) continue;
             if (d->glow) { set_glow(map, p.x, p.y, d->glow, s->powered); r = rec_at(map, p.x, p.y); if (!r) continue; }
             int rot = r[R_ROT] & 3, flip = r[R_FLIP] & 1;
-            if (s->powered && soft_rule[s->type].set) {
-                const uint8_t *code = soft_rule[s->type].code[rot * 2 + flip];
-                for (int k = 0; k < soft_rule[s->type].n; k++)
+            if (s->powered && soft_rule[L].set) {
+                const uint8_t *code = soft_rule[L].code[rot * 2 + flip];
+                for (int k = 0; k < soft_rule[L].n; k++)
                     q_push(Q_SEND, p.x + CODE_OFF[code[k]][0], p.y + CODE_OFF[code[k]][1], 0, 0, 0, 0);
             }
             if (has_cb(&d->tick)) {
-                AmArrow a = { p.x, p.y, r[R_TYPE], rot, flip, *(uint16_t *)(r + R_EXTRA), r[R_SIGNAL], s->powered, m->tick, s->hit_tick == m->tick };
+                AmArrow a = { p.x, p.y, L, rot, flip, rec_extra(r), r[R_SIGNAL], s->powered, m->tick, s->hit_tick == m->tick };
                 call_arrow(&d->tick, &a);
                 memo_reset();
             }
@@ -1061,8 +1113,7 @@ static void post_tick(void *map) {
     // 3. late phase: per-arrow late callbacks and on_late, reading the map after this tick's
     //    edits; their edits are applied right after. Arrows moved this tick are reached at their
     //    new cell once the list catches up (next tick), so late runs where the list says.
-    int any_late = nlcb > 0;
-    for (int t = 1; t < AM_NTYPES && !any_late; t++) any_late = tdef[t].kind == K_SCRIPT && has_cb(&tdef[t].late);
+    int any_late = nlcb > 0 || any_late_type;
     if (any_late) {
         memo_reset();
         cur_map = map; cur_tick = m->tick;
@@ -1072,9 +1123,10 @@ static void post_tick(void *map) {
             St *s = p.s;
             uint8_t *r = rec_at(map, p.x, p.y);
             if (!s || !r || r[R_TYPE] != s->type) continue;
-            const TypeDef *d = &tdef[s->type];
+            int L = rec_logical(r);
+            const TypeDef *d = &tdef[L];
             if (d->kind != K_SCRIPT || !has_cb(&d->late)) continue;
-            AmArrow a = { p.x, p.y, r[R_TYPE], r[R_ROT] & 3, r[R_FLIP] & 1, *(uint16_t *)(r + R_EXTRA), r[R_SIGNAL],
+            AmArrow a = { p.x, p.y, L, r[R_ROT] & 3, r[R_FLIP] & 1, rec_extra(r), r[R_SIGNAL],
                           s->ptick == m->tick ? s->powered : 0, m->tick, s->hit_tick == m->tick };
             call_arrow(&d->late, &a);
             memo_reset();
@@ -1126,13 +1178,303 @@ static void *hk_ut0(void *m, void *b, void *c, void *d, void *e, void *f) { retu
 static void *hk_ut1(void *m, void *b, void *c, void *d, void *e, void *f) { return tick(1, m, b, c, d, e, f); }
 static void *hk_ut2(void *m, void *b, void *c, void *d, void *e, void *f) { return tick(2, m, b, c, d, e, f); }
 
+// ------------------------------------------------------------- variant types (2.4)
+// A cell's type is 6 bits, so mod arrows live on 20 host types (44..63) with the variant in the
+// high byte of extra: 5120 logical types in one pool. What the player sees needs a picture per
+// type, but the renderer, the toolbar and its icons only know a type byte. So:
+//  - every defined variant type (variant >= 1) gets an alias byte 65..254: its atlas cell
+//    (byte - 1) holds its picture, and the toolbar uses the byte as its slot. Byte 64 (cell 63,
+//    free in the game's atlas) is the grey picture of a variant whose mod is not loaded.
+//  - the atlas grows downwards (8 columns kept, 16 or 32 rows) when aliases need it; the shaders
+//    and the three UI icon functions that assume 8 rows are patched to match (all or nothing).
+//  - the 4 places that turn a cell into a sprite type byte jump to a cave that looks the byte up
+//    in sprite_tab[type][extra >> 8].
+//  - picking an alias byte (toolbar, number keys) is turned into the real host type + variant in
+//    SelectedMap::set_single_arrow_with_payloads, so placing, undo, copy and paste only ever see
+//    real cells.
+#define B_UNKNOWN 64                         // grey: variant of a mod that is not loaded
+#define B_FIRST_ALIAS 65
+#define B_LAST_ALIAS 254
+static uint16_t alias_L[256];                // alias byte -> logical ID (0 = none)
+static uint8_t byte_of_L[AM_MAXTYPES];       // logical ID -> toolbar / sprite byte (0 = none)
+static int atlas_rows = 8;                   // rows of 256 px cells in the arrow atlas
+static int variants_drawn;                   // the caves are in: variants get their own picture
+static int aliases_ok;                       // atlas growth patches are in (or not needed)
+static uint8_t sprite_tab[256][256];         // [type byte][extra >> 8] -> sprite type byte
+
+// The byte for a logical ID as shown in the toolbar / atlas (0 = it has none).
+static int L_byte(int L) {
+    if (L < 1 || L >= AM_MAXTYPES) return 0;
+    if (L < AM_NTYPES) return L;
+    return byte_of_L[L];
+}
+// The logical ID a toolbar / sprite byte stands for: -1 for the grey "unknown variant" byte.
+static int byte_L(int b) {
+    b &= 0xff;
+    if (b < B_UNKNOWN) return b;
+    if (b == B_UNKNOWN) return -1;
+    return alias_L[b] ? alias_L[b] : -1;
+}
+
+// ---- caves: "mov $26,OUT; cmp $43,%al; ja GENERIC; mov %eax,OUT; cmp $29,%al; jne GENERIC ..."
+// is replaced by a jump to code that, for al > 43, sets OUT from sprite_tab instead of 26.
+typedef struct {
+    uint32_t va; uint8_t n, b[24];   // overwritten bytes (whole instructions, >= 14)
+    uint8_t npre, pre[8];            // instructions inside that range to run first (no flags)
+    uint8_t out, src, packed;        // OUT register; record pointer (or packed record) register
+    uint32_t generic, cont;          // the ja target; where the type-29 path continues
+} Cave;
+#ifdef _WIN32
+static const Cave CAVES[] = {
+    { 0x63cc38, 22, {0x41,0xb0,0x1a,0x3c,0x2b,0x0f,0x87,0x9f,0x00,0x00,0x00,0x41,0x89,0xc0,0x3c,0x1d,0x0f,0x85,0x94,0x00,0x00,0x00}, 0, {0}, 8, 1, 0, 0x63cce2, 0x63cc4e },  /* render_base */
+    { 0x63cc84, 22, {0x41,0xb0,0x1a,0x3c,0x2b,0x0f,0x87,0x97,0x00,0x00,0x00,0x41,0x89,0xc0,0x3c,0x1d,0x0f,0x85,0x8c,0x00,0x00,0x00}, 0, {0}, 8, 2, 0, 0x63cd26, 0x63cc9a },  /* render_base */
+    { 0x7c34b1, 16, {0x40,0xb5,0x1a,0x3c,0x2b,0x77,0x0e,0x89,0xc5,0x3c,0x1d,0x75,0x08,0x40,0xb5,0x1d}, 0, {0}, 5, 3, 1, 0x7c34c6, 0x7c34c1 },  /* push_signal_highlight_instance */
+    { 0x7c39dc, 14, {0xb3,0x1a,0x3c,0x2b,0x77,0x1a,0x89,0xc3,0x3c,0x1d,0x75,0x14,0xb3,0x1d}, 0, {0}, 3, 1, 0, 0x7c39fc, 0x7c39ea },  /* encode_chunk_arrow_instance */
+};
+#else
+static const Cave CAVES[] = {
+    { 0x463c0c8, 22, {0x41,0xb2,0x1a,0x3c,0x2b,0x0f,0x87,0x95,0x00,0x00,0x00,0x41,0x89,0xc2,0x3c,0x1d,0x0f,0x85,0x8a,0x00,0x00,0x00}, 0, {0}, 10, 1, 0, 0x463c168, 0x463c0de },
+    { 0x463c114, 22, {0x41,0xb2,0x1a,0x3c,0x2b,0x0f,0x87,0x8f,0x00,0x00,0x00,0x41,0x89,0xc2,0x3c,0x1d,0x0f,0x85,0x84,0x00,0x00,0x00}, 0, {0}, 10, 6, 0, 0x463c1ae, 0x463c12a },
+    { 0x4761c99, 19, {0x41,0xb6,0x1a,0x3c,0x2b,0x48,0x89,0x54,0x24,0x10,0x77,0x0f,0x41,0x89,0xc6,0x3c,0x1d,0x75,0x08}, 5, {0x48,0x89,0x54,0x24,0x10}, 14, 2, 1, 0x4761cb4, 0x4761cac },
+    { 0x47621ba, 14, {0xb3,0x1a,0x3c,0x2b,0x77,0x19,0x89,0xc3,0x3c,0x1d,0x75,0x13,0xb3,0x1d}, 0, {0}, 3, 7, 0, 0x47621d9, 0x47621c8 },
+};
+#endif
+#define NCAVES (sizeof CAVES / sizeof *CAVES)
+
+typedef struct { uint8_t *p; } Asm;
+static void a_put(Asm *a, const void *b, size_t n) { memcpy(a->p, b, n); a->p += n; }
+static void a_b(Asm *a, int v) { *a->p++ = (uint8_t)v; }
+static void a_jabs(Asm *a, uintptr_t to) { a_b(a, 0xff); a_b(a, 0x25); memset(a->p, 0, 4); a->p += 4; memcpy(a->p, &to, 8); a->p += 8; }
+static void a_mov_eax_to(Asm *a, int r) { if (r >= 8) a_b(a, 0x41); a_b(a, 0x89); a_b(a, 0xc0 | (r & 7)); }   // mov %eax,%rD
+static size_t build_cave(uint8_t *at, const Cave *c) {
+    Asm a = { at };
+    uint8_t *mod_jmp;
+    a_put(&a, c->pre, c->npre);
+    a_b(&a, 0x3c); a_b(&a, 0x2b);                       // cmp $43,%al
+    a_b(&a, 0x77); mod_jmp = a.p; a_b(&a, 0);           // ja MOD
+    a_mov_eax_to(&a, c->out);                            // game type: as the original code
+    a_b(&a, 0x3c); a_b(&a, 0x1d);                        // cmp $29,%al
+    a_b(&a, 0x75); a_b(&a, 14);                          // jne GENERIC
+    a_jabs(&a, base + c->cont);
+    a_jabs(&a, base + c->generic);                       // GENERIC
+    *mod_jmp = (uint8_t)(a.p - mod_jmp - 1);
+    a_b(&a, 0x50); a_b(&a, 0x52);                        // MOD: push %rax; push %rdx
+    a_b(&a, 0x0f); a_b(&a, 0xb6); a_b(&a, 0xc0);         // movzbl %al,%eax
+    if (!c->packed) {                                    // movzbl 1(%src),%edx  (extra high byte)
+        if (c->src >= 8) a_b(&a, 0x41);
+        a_b(&a, 0x0f); a_b(&a, 0xb6); a_b(&a, 0x50 | (c->src & 7)); a_b(&a, 1);
+    } else {                                             // mov %srcd,%edx; shr $8,%edx; movzbl %dl,%edx
+        if (c->src >= 8) a_b(&a, 0x44);
+        a_b(&a, 0x89); a_b(&a, 0xc0 | ((c->src & 7) << 3) | 2);
+        a_b(&a, 0xc1); a_b(&a, 0xea); a_b(&a, 8);
+        a_b(&a, 0x0f); a_b(&a, 0xb6); a_b(&a, 0xd2);
+    }
+    a_b(&a, 0xc1); a_b(&a, 0xe0); a_b(&a, 8);            // shl $8,%eax
+    a_b(&a, 0x09); a_b(&a, 0xd0);                        // or %edx,%eax
+    uintptr_t tab = (uintptr_t)sprite_tab;
+    a_b(&a, 0x48); a_b(&a, 0xba); memcpy(a.p, &tab, 8); a.p += 8;   // movabs $sprite_tab,%rdx
+    a_b(&a, 0x0f); a_b(&a, 0xb6); a_b(&a, 0x04); a_b(&a, 0x02);     // movzbl (%rdx,%rax),%eax
+    a_mov_eax_to(&a, c->out);
+    a_b(&a, 0x5a); a_b(&a, 0x58);                        // pop %rdx; pop %rax
+    a_jabs(&a, base + c->generic);
+    return (size_t)(a.p - at);
+}
+static int caves_match(void) {
+    for (size_t i = 0; i < NCAVES; i++) {
+        if (CAVES[i].n < 14 || memcmp((void *)(base + CAVES[i].va), CAVES[i].b, CAVES[i].n)) return 0;
+        if ((CAVES[i].src & 7) == 4) return 0;          // would need a SIB byte
+    }
+    return 1;
+}
+
+// ---- atlas growth: UI icon code (cell height = height / 8 -> = width / 8; type limit 64 -> rows*8)
+typedef struct { uint32_t va; uint8_t n, b[4], to[4]; } UiPatch;   // to[n-1] = 0 means "the limit"
+#ifdef _WIN32
+static const UiPatch UIP[] = {
+    { 0x7131aa, 3, {0xc1,0xe9,0x03}, {0x89,0xf9,0x90} },              /* cached_atlas_glow: ecx = edi */
+    { 0x7131b6, 4, {0x40,0x80,0xfe,0x3f}, {0x40,0x80,0xfe,0x00} },
+    { 0x715424, 3, {0xc1,0xeb,0x03}, {0x89,0xc3,0x90} },              /* cached_atlas_icon_with_tone */
+    { 0x71543b, 4, {0x40,0x80,0xfe,0x3f}, {0x40,0x80,0xfe,0x00} },
+    { 0x7162d9, 4, {0x41,0xc1,0xee,0x03}, {0x45,0x89,0xe6,0x90} },    /* cached_atlas_desaturated_icon */
+    { 0x7162f0, 4, {0x40,0x80,0xfe,0x3f}, {0x40,0x80,0xfe,0x00} },
+};
+#else
+static const UiPatch UIP[] = {
+    { 0x46dfdb3, 3, {0xc1,0xed,0x03}, {0x44,0x89,0xfd} },             /* cached_atlas_icon_with_tone */
+    { 0x46dfdca, 3, {0x80,0xfb,0x3f}, {0x80,0xfb,0x00} },
+    { 0x46ddc37, 4, {0x41,0xc1,0xef,0x03}, {0x41,0x89,0xdf,0x90} },   /* cached_atlas_glow */
+    { 0x46ddc47, 4, {0x41,0x80,0xfc,0x3f}, {0x41,0x80,0xfc,0x00} },
+    { 0x46e0b3e, 3, {0xc1,0xe9,0x03}, {0x89,0xd1,0x90} },             /* cached_atlas_desaturated_icon */
+    { 0x46e0b54, 4, {0x40,0x80,0xfd,0x3f}, {0x40,0x80,0xfd,0x00} },
+};
+#endif
+// ---- atlas growth: shader source (WGSL in the binary; same length, padded with spaces)
+typedef struct { uint32_t va; const char *old; int kind; } ShPatch;
+#ifdef _WIN32
+static const ShPatch SHP[] = {
+    { 0x2642395, "const SPRITE_SIZE: f32 = 1.0 / SPRITE_GRID;", 0 },   /* GameRender Chunk Arrow */
+    { 0x264a9aa, "let sprite = f32(arrow_type - 1u);\r\n    out.texcoord = (vec2<f32>(sprite % 8.0, floor(sprite / 8.0)) + input.corner) / 8.0;", 1 },
+    { 0x265a068, "let atlas_uv = vec2<f32>(sprite_x, sprite_y) * sprite_size + uv_local_safe * sprite_size;", 2 },   /* menu background */
+};
+#else
+static const ShPatch SHP[] = {
+    { 0x13e29ac, "const SPRITE_SIZE: f32 = 1.0 / SPRITE_GRID;", 0 },
+    { 0x13eabac, "let sprite = f32(arrow_type - 1u);\n    out.texcoord = (vec2<f32>(sprite % 8.0, floor(sprite / 8.0)) + input.corner) / 8.0;", 1 },
+    { 0x13f870e, "let atlas_uv = vec2<f32>(sprite_x, sprite_y) * sprite_size + uv_local_safe * sprite_size;", 2 },
+};
+#endif
+static int shader_text(const ShPatch *p, int rows, char *out, size_t n) {
+    const char *y = rows == 16 ? ".0625" : ".03125", *f = rows == 16 ? ".5" : ".25", *r = rows == 16 ? "16." : "32.";
+    size_t len = strlen(p->old);
+    int w;
+    if (p->kind == 0) w = snprintf(out, n, "const SPRITE_SIZE=vec2<f32>(.125,%s);", y);
+    else if (p->kind == 1) w = snprintf(out, n, "let sprite=f32(arrow_type-1u);out.texcoord=(vec2<f32>(sprite%%8.,floor(sprite/8.))+input.corner)/vec2<f32>(8.,%s);", r);
+    else w = snprintf(out, n, "let atlas_uv=(vec2<f32>(sprite_x,sprite_y)+uv_local_safe)*sprite_size*vec2<f32>(1.,%s);", f);
+    if (w < 0 || (size_t)w > len || len >= n) return 0;
+    memset(out + w, ' ', len - (size_t)w); out[len] = 0;
+    return 1;
+}
+// Grow the atlas to rows (16 or 32): check every site first, then patch all of them.
+static int grow_atlas(int rows) {
+    char txt[256];
+    for (size_t i = 0; i < sizeof UIP / sizeof *UIP; i++) if (memcmp((void *)(base + UIP[i].va), UIP[i].b, UIP[i].n)) return 0;
+    for (size_t i = 0; i < sizeof SHP / sizeof *SHP; i++)
+        if (memcmp((void *)(base + SHP[i].va), SHP[i].old, strlen(SHP[i].old)) || !shader_text(&SHP[i], rows, txt, sizeof txt)) return 0;
+    int ok = 1;
+    for (size_t i = 0; i < sizeof UIP / sizeof *UIP; i++) {
+        uint8_t to[4]; memcpy(to, UIP[i].to, 4);
+        if (UIP[i].b[UIP[i].n - 1] == 0x3f) to[UIP[i].n - 1] = (uint8_t)(rows * 8 - 1);   // highest cell index
+        ok &= write_code((void *)(base + UIP[i].va), to, UIP[i].n);
+    }
+    for (size_t i = 0; i < sizeof SHP / sizeof *SHP; i++) {
+        shader_text(&SHP[i], rows, txt, sizeof txt);
+        ok &= write_code((void *)(base + SHP[i].va), txt, strlen(SHP[i].old));
+    }
+    return ok;
+}
+
+// Fill sprite_tab: game types draw as before (cave not reached), unknown bytes as type 26 (the
+// game's own fallback), a host cell by its variant's byte.
+static void build_sprite_tab(void) {
+    for (int t = AM_FIRST_MOD; t < 256; t++) memset(sprite_tab[t], 26, 256);
+    for (int h = AM_FIRST_MOD; h < AM_NTYPES; h++) {
+        sprite_tab[h][0] = (uint8_t)h;
+        for (int v = 1; v < AM_NVAR; v++) {
+            int L = h + v * AM_NHOST, b = byte_of_L[L];
+            sprite_tab[h][v] = (uint8_t)(b ? b : B_UNKNOWN);
+        }
+    }
+    memset(sprite_tab[B_UNKNOWN], B_UNKNOWN, 256);
+    for (int b = B_FIRST_ALIAS; b <= B_LAST_ALIAS; b++) if (alias_L[b]) memset(sprite_tab[b], b, 256);   // a picked alias (paste preview)
+}
+
+// Alias bytes for defined variant types, in ID order, as far as the atlas can grow.
+static int nvariant_defined, nvariant_unaliased;
+static void assign_aliases(int allowed) {
+    int b = B_FIRST_ALIAS;
+    for (int L = AM_FIRST_MOD + AM_NHOST; L < AM_MAXTYPES; L++) {
+        if (tdef[L].kind != K_SCRIPT) continue;
+        nvariant_defined++;
+        if (!allowed || b > B_LAST_ALIAS) { nvariant_unaliased++; continue; }
+        alias_L[b] = (uint16_t)L; byte_of_L[L] = (uint8_t)b; b++;
+    }
+}
+
+// ---- picking: an alias byte becomes the real host type with its variant in extra.
+// packed cell: bits 0..15 extra, 16..23 type, 24..31 rotation, 32.. the rest.
+typedef void *(*single_fn)(void *, uint64_t, void *, void *, void *, void *);
+static single_fn orig_single;
+HIDDEN uint64_t am_unalias_packed(uint64_t packed) {
+    int b = (int)((packed >> 16) & 0xff), L = b > B_UNKNOWN ? byte_L(b) : 0;
+    if (L < AM_NTYPES) return packed;
+    uint64_t extra = ((uint64_t)L_var(L) << 8) | (packed & 0xff);
+    return (packed & ~(uint64_t)0xffffff) | ((uint64_t)L_host(L) << 16) | extra;
+}
+static void *hk_single(void *sel, uint64_t packed, void *a, void *b, void *c, void *d) {
+    uint64_t np = am_unalias_packed(packed);
+    if (np != packed && debug >= 2) logf_("pick: byte %u -> type %u extra %#x\n", (unsigned)((packed >> 16) & 0xff), (unsigned)((np >> 16) & 0xff), (unsigned)(np & 0xffff));
+    return orig_single(sel, np, a, b, c, d);
+}
+
+// ---- the paged "Mods" row
+typedef void (*layout_fn)(void *);
+static void page_bytes(int p, Row *r) {
+    r->n = 0;
+    for (int i = p * MAX_ROW_LEN; i < nmodlist && r->n < MAX_ROW_LEN; i++) r->t[r->n++] = (uint8_t)L_byte(modlist[i]);
+}
+// Rewrite every row equal to the old page in a group list.
+static int rewrite_rows(VecVecU8 *v, const Row *old, const Row *nw) {
+    int k = 0;
+    if (!v || !v->ptr || v->len > 64 || !old->n) return 0;
+    for (size_t i = 0; i < v->len; i++) {
+        VecU8 *r = &v->ptr[i];
+        if (r->len != old->n || memcmp(r->ptr, old->t, old->n)) continue;
+        if (r->cap < nw->n) { uint8_t *g = game_realloc(r->ptr, MAX_ROW_LEN); if (!g) continue; r->ptr = g; r->cap = MAX_ROW_LEN; }
+        memcpy(r->ptr, nw->t, nw->n); r->len = nw->n; k++;
+    }
+    return k;
+}
+// Show page p of the Mods row: the toolbar's and Controls' copies change, the toolbar redraws.
+HIDDEN int am_page_set(int p) {
+    if (npages < 2) return 0;
+    p = ((p % npages) + npages) % npages;
+    Row nw; page_bytes(p, &nw);
+    int ui = ui_toolbar ? rewrite_rows((VecVecU8 *)((uint8_t *)ui_toolbar + UI_GROUPS), &pagerow, &nw) : 0;
+    if (ui_controls) rewrite_rows(ctl_groups(ui_controls), &pagerow, &nw);
+    pagerow = nw; page = p;
+    if (ui && code_ok(F_LAYOUT)) ((layout_fn)(base + FN[F_LAYOUT].va))(ui_toolbar);
+    if (debug) logf_("Mods row: page %d of %d%s\n", p + 1, npages, ui ? "" : " (toolbar not seen yet)");
+    return 1;
+}
+// Jump to the page holding the first type of the next (dir > 0) or previous mod, wrapping round.
+static int mod_starts_at(int i) { return i == 0 || strcmp(tdef[modlist[i]].mod, tdef[modlist[i - 1]].mod) != 0; }
+HIDDEN int am_page_next_mod(int dir) {
+    if (npages < 2) return 0;
+    int found = -1;
+    if (dir > 0) {
+        for (int i = (page + 1) * MAX_ROW_LEN; i < nmodlist && found < 0; i++) if (mod_starts_at(i)) found = i;
+        if (found < 0) found = 0;
+    } else {
+        for (int i = page * MAX_ROW_LEN - 1; i >= 0 && found < 0; i--) if (mod_starts_at(i)) found = i;
+        for (int i = nmodlist - 1; i >= 0 && found < 0; i--) if (mod_starts_at(i)) found = i;
+    }
+    return am_page_set(found / MAX_ROW_LEN);
+}
+// Keys (Windows build only, while the game window has focus): ] next page, [ previous page,
+// Shift+] / Shift+[ next / previous mod.
+static void poll_page_keys(void) {
+#ifdef _WIN32
+    static int was_next, was_prev;
+    if (npages < 2) return;
+    HWND fg = GetForegroundWindow(); DWORD pid = 0;
+    if (!fg) return;
+    GetWindowThreadProcessId(fg, &pid);
+    if (pid != GetCurrentProcessId()) { was_next = was_prev = 1; return; }
+    int next = (GetAsyncKeyState(VK_OEM_6) & 0x8000) != 0, prev = (GetAsyncKeyState(VK_OEM_4) & 0x8000) != 0;
+    int shift = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+    if (next && !was_next) { if (shift) am_page_next_mod(1); else am_page_set(page + 1); }
+    if (prev && !was_prev) { if (shift) am_page_next_mod(-1); else am_page_set(page - 1); }
+    was_next = next; was_prev = prev;
+#endif
+}
+
 // ------------------------------------------------------------------ sprites
 // The arrow atlas (atlas.png, 2048x2048, 8x8 cells of 256x256, cell = type - 1) is decoded by
-// process_texture_bytes into premultiplied RGBA; mod sprites are painted into the result.
+// process_texture_bytes into premultiplied RGBA; mod sprites are painted into the result. With
+// alias bytes (variant types) the image grows to 16 or 32 rows of cells (see grow_atlas).
 #define CELL 256
-typedef struct { int type; uint8_t *px; } Sprite;     // CELL*CELL premultiplied RGBA
-static Sprite sprites[AM_NTYPES]; static int nsprites;
+typedef struct { int type; uint8_t *px; } Sprite;     // by logical ID; CELL*CELL premultiplied RGBA
+static Sprite *sprites; static int nsprites, sprites_cap;
 typedef struct { size_t cap; uint8_t *ptr; size_t len; uint32_t w, h; } ImageBuf;
+static const uint8_t *sprite_of(int L) {
+    for (int i = 0; i < nsprites; i++) if (sprites[i].type == L) return sprites[i].px;
+    return NULL;
+}
+#ifdef _WIN32
+static void game_free(void *p) { HeapFree(GetProcessHeap(), 0, p); }
+#else
+static void game_free(void *p) { free(p); }
+#endif
 
 static void hk_tex(void *out, const uint8_t *bytes, size_t len, const char *name, size_t nl) {
     orig_tex(out, bytes, len, name, nl);
@@ -1144,14 +1486,34 @@ static void hk_tex(void *out, const uint8_t *bytes, size_t len, const char *name
         logf_("%.*s: unexpected size %ux%u, sprites not painted\n", (int)nl, name, im->w, im->h);
         return;
     }
-    // Placeholder for types 44..63 (empty cells in the game's atlas): a grey copy of the normal
-    // arrow, so a mod arrow without a sprite, or one from a removed mod, is still visible.
-    int nph = 0;
-    for (int t = AM_FIRST_MOD; t < AM_NTYPES; t++) {
-        int has = 0;
-        for (int i = 0; i < nsprites; i++) has |= sprites[i].type == t;
-        if (has) continue;
-        int idx = t - 1, x0 = (idx % 8) * CELL, y0 = (idx / 8) * CELL;      // normal arrow: cell 0
+    if (atlas_rows > 8) {                       // grow downwards; the new rows start empty
+        size_t n = (size_t)2048 * atlas_rows * CELL * 4;
+        uint8_t *g = game_alloc(n);
+        if (!g) { logf_("%.*s: out of memory growing the atlas\n", (int)nl, name); return; }
+        memcpy(g, im->ptr, (size_t)2048 * 2048 * 4);
+        memset(g + (size_t)2048 * 2048 * 4, 0, n - (size_t)2048 * 2048 * 4);
+        game_free(im->ptr);
+        im->ptr = g; im->cap = im->len = n; im->h = (uint32_t)(atlas_rows * CELL);
+    }
+    // Cells of mod bytes: hosts 44..63 (variant 0), 64 (variant of a mod not loaded) and the
+    // aliases. A type without a sprite gets a grey copy of the normal arrow (cell 0).
+    int nph = 0, npaint = 0;
+    for (int i = 0; i < nsprites; i++) {        // replaced pictures of game types 1..43
+        int idx = sprites[i].type - 1, x0 = (idx % 8) * CELL, y0 = (idx / 8) * CELL;
+        if (sprites[i].type >= AM_FIRST_MOD) continue;
+        for (int y = 0; y < CELL; y++) memcpy(im->ptr + ((size_t)(y0 + y) * 2048 + x0) * 4, sprites[i].px + (size_t)y * CELL * 4, CELL * 4);
+        npaint++;
+    }
+    for (int b = AM_FIRST_MOD; b < 256 && b <= atlas_rows * 8; b++) {
+        int L = byte_L(b);
+        if (b > B_UNKNOWN && L < 0) continue;
+        const uint8_t *px = L > 0 ? sprite_of(L) : NULL;
+        int idx = b - 1, x0 = (idx % 8) * CELL, y0 = (idx / 8) * CELL;
+        if (px) {
+            for (int y = 0; y < CELL; y++) memcpy(im->ptr + ((size_t)(y0 + y) * 2048 + x0) * 4, px + (size_t)y * CELL * 4, CELL * 4);
+            npaint++;
+            continue;
+        }
         for (int y = 0; y < CELL; y++)
             for (int x = 0; x < CELL; x++) {
                 const uint8_t *s = im->ptr + ((size_t)y * 2048 + x) * 4;
@@ -1161,12 +1523,7 @@ static void hk_tex(void *out, const uint8_t *bytes, size_t len, const char *name
             }
         nph++;
     }
-    for (int i = 0; i < nsprites; i++) {
-        int idx = sprites[i].type - 1, x0 = (idx % 8) * CELL, y0 = (idx / 8) * CELL;
-        for (int y = 0; y < CELL; y++)
-            memcpy(im->ptr + ((size_t)(y0 + y) * 2048 + x0) * 4, sprites[i].px + (size_t)y * CELL * 4, CELL * 4);
-    }
-    logf_("painted %d mod sprite(s) and %d placeholder(s) into %.*s\n", nsprites, nph, (int)nl, name);
+    logf_("painted %d mod sprite(s) and %d placeholder(s) into %.*s (%ux%u)\n", npaint, nph, (int)nl, name, im->w, im->h);
 }
 
 // ------------------------------------------------------------- names and hover text
@@ -1185,19 +1542,21 @@ static void put_string(void *out, const char *s) {          // Option<String>::S
 static int reg_owner(int id);
 static void *hk_desc(void *out, uint32_t lang, const char *key, size_t klen, uint32_t type) {
     type &= 0xff;
-    if (type < AM_NTYPES && key && (tdef[type].kind == K_SCRIPT || type >= AM_FIRST_MOD)) {
-        const TypeDef *t = &tdef[type];
+    int L = byte_L((int)type);                     // toolbar bytes: aliases stand for variant types
+    if (key && (L < 0 || (L < AM_MAXTYPES && (tdef[L].kind == K_SCRIPT || L >= AM_FIRST_MOD)))) {
+        const TypeDef *t = L > 0 ? &tdef[L] : NULL;
         // "activates" is when it activates, "activation" is what it does: desc goes in the latter
         int is_name = klen == 4 && !memcmp(key, "name", 4), is_act = klen == 10 && !memcmp(key, "activation", 10);
         char buf[160];
         const char *txt = NULL;
-        if (t->kind != K_SCRIPT) {                              // 44..63 with no mod loaded for it
-            int i = reg_owner((int)type);
+        if (!t || t->kind != K_SCRIPT) {                        // a mod type whose mod isn't loaded
+            int i = L > 0 ? reg_owner(L) : -1;
             if (is_name) txt = "Mod arrow (mod not loaded)";
-            else if (is_act) { snprintf(buf, sizeof buf, "Type %u%s%s. Install that mod to use it.", type, i >= 0 ? ", from " : "", i >= 0 ? reg[i].k : ""); txt = buf; }
+            else if (is_act && L > 0) { snprintf(buf, sizeof buf, "Type %d%s%s. Install that mod to use it.", L, i >= 0 ? ", from " : "", i >= 0 ? reg[i].k : ""); txt = buf; }
+            else if (is_act) txt = "A mod arrow type whose mod is not installed.";
         } else if (is_name && t->name[0]) txt = t->name;
         else if (is_act && t->desc[0]) txt = t->desc;
-        else if (!is_name && (type >= AM_FIRST_MOD || t->desc[0])) txt = NULL;   // drop the game's other lines
+        else if (!is_name && (L >= AM_FIRST_MOD || t->desc[0])) txt = NULL;   // drop the game's other lines
         else return orig_desc(out, lang, key, klen, type);
         if (txt) put_string(out, txt); else *(uint64_t *)out = (uint64_t)-1;
         return out;
@@ -1212,34 +1571,43 @@ static int loading;      // mods may only register while loading
 
 #define ERR(...) do { if (err && errn) snprintf(err, errn, __VA_ARGS__); return 0; } while (0)
 
-static void rows_add_mod_type(int type) {
-    for (int i = 0; i < modrow.n; i++) if (modrow.t[i] == type) return;
-    if (modrow.n >= MAX_ROW_LEN) return;
-    int i = modrow.n++;                      // keep the row sorted by type
-    while (i > 0 && modrow.t[i - 1] > type) { modrow.t[i] = modrow.t[i - 1]; i--; }
-    modrow.t[i] = (uint8_t)type;
+static void rows_add_mod_type(int type) {           // modlist is kept sorted by ID
+    for (int i = 0; i < nmodlist; i++) if (modlist[i] == type) return;
+    if (nmodlist == modlist_cap) {
+        int nc = modlist_cap ? modlist_cap * 2 : 64;
+        int *p = realloc(modlist, (size_t)nc * sizeof *p);
+        if (!p) return;
+        modlist = p; modlist_cap = nc;
+    }
+    int i = nmodlist++;
+    while (i > 0 && modlist[i - 1] > type) { modlist[i] = modlist[i - 1]; i--; }
+    modlist[i] = type;
 }
-// ---- ID registry: mod types 44..63 by "mod:key", kept in arrowmods.ids next to the library so
-// a type keeps its ID (and saved maps keep their arrows) across starts and mod changes.
+// ---- ID registry: mod types by "mod:key", kept in arrowmods.ids next to the library so a type
+// keeps its ID (and saved maps keep their arrows) across starts and mod changes. One shared pool
+// of IDs 44..5163; a new key takes the lowest free ID. Lines are "mod:key = ID" (any version).
 static int nreg, reg_dirty;
 static void reg_path(char *out, size_t n) { snprintf(out, n, "%s%carrowmods.ids", libdir, PATHSEP); }
 static int reg_find(const char *k) { for (int i = 0; i < nreg; i++) if (!strcmp(reg[i].k, k)) return reg[i].id; return 0; }
-static int reg_owner(int id) { for (int i = 0; i < nreg; i++) if (reg[i].id == id) return i; return -1; }
+static int reg_owner(int id) { return id > 0 && id < AM_MAXTYPES ? reg_of_id[id] - 1 : -1; }
+static void reg_add(const char *k, int id) {
+    snprintf(reg[nreg].k, sizeof reg[nreg].k, "%s", k); reg[nreg].id = id; reg_of_id[id] = (int16_t)(nreg + 1); nreg++;
+}
 static void reg_load(void) {
     char p[4200]; reg_path(p, sizeof p);
     FILE *f = fopen(p, "r");
     if (!f) return;
     char line[256];
-    while (fgets(line, sizeof line, f) && nreg < AM_NTYPES - AM_FIRST_MOD) {
+    while (fgets(line, sizeof line, f) && nreg < NREG) {
         char *eq = strchr(line, '=');
         if (line[0] == '#' || !eq) continue;
         char *e = eq; while (e > line && (e[-1] == ' ' || e[-1] == '\t')) e--;
         *e = 0;
         int id = atoi(eq + 1);
-        if (!line[0] || !strchr(line, ':') || id < AM_FIRST_MOD || id >= AM_NTYPES || reg_owner(id) >= 0 || reg_find(line)) {
+        if (!line[0] || !strchr(line, ':') || id < AM_FIRST_MOD || id >= AM_MAXTYPES || reg_owner(id) >= 0 || reg_find(line)) {
             logf_("arrowmods.ids: ignored line for '%s'\n", line); continue;
         }
-        snprintf(reg[nreg].k, sizeof reg[nreg].k, "%s", line); reg[nreg].id = (uint8_t)id; nreg++;
+        reg_add(line, id);
     }
     fclose(f);
 }
@@ -1249,7 +1617,7 @@ static void reg_save(void) {
     FILE *f = fopen(p, "w");
     if (!f) { logf_("cannot write %s\n", p); return; }
     fprintf(f, "# arrowmods: arrow type IDs given to mods. Keep this file, or maps using mod arrows lose them.\n");
-    for (int id = AM_FIRST_MOD; id < AM_NTYPES; id++) { int i = reg_owner(id); if (i >= 0) fprintf(f, "%s = %d\n", reg[i].k, id); }
+    for (int id = AM_FIRST_MOD; id < AM_MAXTYPES; id++) { int i = reg_owner(id); if (i >= 0) fprintf(f, "%s = %d\n", reg[i].k, id); }
     fclose(f);
     reg_dirty = 0;
 }
@@ -1273,9 +1641,9 @@ HIDDEN int am_define(const AmDef *d, char *err, size_t errn) {
         type = reg_find(full);
         if (type && tdef[type].kind == K_SCRIPT) ERR("key '%s' is already defined by this mod", d->key);
         if (!type) {
-            for (int id = AM_FIRST_MOD; id < AM_NTYPES && !type; id++) if (reg_owner(id) < 0) type = id;
-            if (!type) ERR("no free arrow type left (all %d mod types are taken, see arrowmods.ids)", AM_NTYPES - AM_FIRST_MOD);
-            snprintf(reg[nreg].k, sizeof reg[nreg].k, "%s", full); reg[nreg].id = (uint8_t)type; nreg++;
+            for (int id = AM_FIRST_MOD; id < AM_MAXTYPES && !type; id++) if (reg_owner(id) < 0) type = id;
+            if (!type) ERR("no free arrow type left (all %d mod types are taken, see arrowmods.ids)", AM_MAXTYPES - AM_FIRST_MOD);
+            reg_add(full, type);
             reg_dirty = 1;
             logf_("  new type %s gets ID %d\n", full, type);
         }
@@ -1283,6 +1651,7 @@ HIDDEN int am_define(const AmDef *d, char *err, size_t errn) {
     if (d->glow < 0 || d->glow > 255) ERR("glow must be true, false or a signal colour 0..255");
     TypeDef *t = &tdef[type];
     if (t->kind == K_SCRIPT) logf_("  note: %s redefines type %d (was defined by %s)\n", loading_mod, type, t->mod);
+    else if (type >= AM_FIRST_MOD) host_live[L_host(type)]++;
     t->kind = K_SCRIPT; t->glow = (uint8_t)d->glow; t->toolbar = (uint8_t)!!d->toolbar;
     t->tick = d->tick; t->late = d->late;
     snprintf(t->name, sizeof t->name, "%s", d->name ? d->name : "");
@@ -1296,14 +1665,14 @@ HIDDEN int am_define(const AmDef *d, char *err, size_t errn) {
 HIDDEN int am_toolbar_group(const int *types, int n, char *err, size_t errn) {
     if (!loading) ERR("toolbar rows can only be added while the mod loads");
     if (n < 1 || n > MAX_ROW_LEN) ERR("a toolbar row holds 1..%d arrows", MAX_ROW_LEN);
-    if (nrows >= MAX_ROWS - 1) ERR("too many toolbar rows (max %d)", MAX_ROWS - 1);
-    Row *r = &rows[nrows];
+    if (nurows >= MAX_ROWS - 1) ERR("too many toolbar rows (max %d)", MAX_ROWS - 1);
+    LRow *r = &urows[nurows];
     r->n = 0;
     for (int i = 0; i < n; i++) {
-        if (types[i] < 1 || types[i] >= AM_NTYPES) ERR("arrow type %d is not 1..%d", types[i], AM_NTYPES - 1);
-        r->t[r->n++] = (uint8_t)types[i];
+        if (types[i] < 1 || types[i] >= AM_MAXTYPES) ERR("arrow type %d is not 1..%d", types[i], AM_MAXTYPES - 1);
+        r->t[r->n++] = types[i];
     }
-    nrows++;
+    nurows++;
     return 1;
 }
 
@@ -1321,7 +1690,7 @@ static int code_orient(int c, int rot, int flip) {
 }
 HIDDEN int am_rules_set(int type, int colour, const int (*tg)[2], int n, char *err, size_t errn) {
     if (!loading) ERR("send rules can only be changed while the mod loads");
-    if (type < 1 || type >= AM_NTYPES) ERR("type must be 1..%d", AM_NTYPES - 1);
+    if (type < 1 || type >= AM_MAXTYPES) ERR("type must be 1..%d", AM_MAXTYPES - 1);
     if (n < 0 || n > 4) ERR("a send rule has at most 4 targets");
     if (colour < 0 || colour > 255) ERR("bad colour %d", colour);
     int codes[4];
@@ -1349,7 +1718,7 @@ HIDDEN int am_rules_clear(int type, char *err, size_t errn) { return am_rules_se
 
 HIDDEN int am_sprite(int type, const char *path, char *err, size_t errn) {
     if (!loading) ERR("sprites can only be set while the mod loads");
-    if (type < 1 || type >= AM_NTYPES) ERR("type must be 1..%d", AM_NTYPES - 1);
+    if (type < 1 || type >= AM_MAXTYPES) ERR("type must be 1..%d", AM_MAXTYPES - 1);
     if (!path || !path[0]) ERR("sprite must be a file inside the mod's folder (no absolute paths or \"..\")");
     FILE *f = fopen(path, "rb");
     if (!f) ERR("cannot open %s", path);
@@ -1383,6 +1752,12 @@ HIDDEN int am_sprite(int type, const char *path, char *err, size_t errn) {
         }
     stbi_image_free(img);
     for (int i = 0; i < nsprites; i++) if (sprites[i].type == type) { free(sprites[i].px); sprites[i].px = px; return 1; }
+    if (nsprites == sprites_cap) {
+        int nc = sprites_cap ? sprites_cap * 2 : 32;
+        Sprite *ns = realloc(sprites, (size_t)nc * sizeof *ns);
+        if (!ns) { free(px); ERR("out of memory"); }
+        sprites = ns; sprites_cap = nc;
+    }
     sprites[nsprites++] = (Sprite){ type, px };
     return 1;
 }
@@ -1541,21 +1916,36 @@ static void load_mods(void) {
     loading = 0; loading_mod = "";
     reg_save();
     int ndef = 0;
-    for (int t = 0; t < AM_NTYPES; t++) if (tdef[t].kind == K_SCRIPT) ndef++;
+    for (int t = 0; t < AM_MAXTYPES; t++) if (tdef[t].kind == K_SCRIPT) { ndef++; any_late_type |= has_cb(&tdef[t].late); }
     logf_("mods loaded: %d arrow type(s) defined, %d toolbar row(s), %d sprite(s), %d tick / %d late handler(s)%s\n",
-          ndef, nrows, nsprites, ngcb, nlcb, rule_patches_pending ? ", send rules changed" : "");
+          ndef, nurows, nsprites, ngcb, nlcb, rule_patches_pending ? ", send rules changed" : "");
 }
 
 // ------------------------------------------------------------------- init
-// After loading: the "Mods" row goes after the mods' own rows, without the types those already hold.
+// After loading (and alias bytes): the mods' rows as toolbar bytes, then the paged "Mods" row with
+// every toolbar = true type the mods' rows don't hold, and Controls' hidden row of host types.
 static void finish_rows(void) {
-    Row m = { {0}, 0 };
-    for (int i = 0; i < modrow.n; i++) {
-        int dup = 0;
-        for (int r = 0; r < nrows && !dup; r++) for (int k = 0; k < rows[r].n; k++) if (rows[r].t[k] == modrow.t[i]) { dup = 1; break; }
-        if (!dup) m.t[m.n++] = modrow.t[i];
+    int skipped = 0;
+    nrows = 0;
+    for (int r = 0; r < nurows; r++) {
+        Row b = { {0}, 0 };
+        for (int k = 0; k < urows[r].n; k++) { int x = L_byte(urows[r].t[k]); if (x) b.t[b.n++] = (uint8_t)x; else skipped++; }
+        if (b.n) rows[nrows++] = b;
     }
-    if (m.n && nrows < MAX_ROWS) rows[nrows++] = m;
+    int keep = 0;
+    for (int i = 0; i < nmodlist; i++) {
+        int L = modlist[i], dup = !L_byte(L);
+        if (dup) { skipped++; continue; }
+        for (int r = 0; r < nurows && !dup; r++) for (int k = 0; k < urows[r].n; k++) if (urows[r].t[k] == L) { dup = 1; break; }
+        if (!dup) modlist[keep++] = L;
+    }
+    nmodlist = keep;
+    npages = (nmodlist + MAX_ROW_LEN - 1) / MAX_ROW_LEN;
+    page = 0; page_bytes(0, &pagerow);
+    hostrow.n = 0;
+    for (int h = AM_FIRST_MOD; h < AM_NTYPES; h++) if (host_live[h]) hostrow.t[hostrow.n++] = (uint8_t)h;
+    if (skipped) logf_("%d toolbar slot(s) left out: those variant types have no picture slot (see above)\n", skipped);
+    if (npages > 1) logf_("Mods row: %d types on %d pages (] / [ next / previous page, Shift for the next / previous mod; Windows build)\n", nmodlist, npages);
 }
 
 // Verify everything, then hook. Returns quietly (mod disabled) on any mismatch.
@@ -1573,10 +1963,10 @@ static int install(void) {
     g_blocked   = (blocked_fn)(base + FN[F_BLOCKED].va);
 
 #ifdef _WIN32
-    tramp_pool = VirtualAlloc(NULL, 4096, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    tramp_pool = VirtualAlloc(NULL, 8192, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
     if (!tramp_pool) { logf_("VirtualAlloc failed; mods disabled\n"); return 0; }
 #else
-    tramp_pool = mmap(NULL, 4096, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    tramp_pool = mmap(NULL, 8192, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (tramp_pool == MAP_FAILED) { logf_("mmap failed; mods disabled\n"); return 0; }
 #endif
 
@@ -1603,10 +1993,40 @@ static int install(void) {
     orig_ctlupd  = hook(F_CTLUPD,  (void *)stub_ctlupd,  "controls update");
     orig_tex = (tex_fn)hook(F_TEX, (void *)hk_tex, "texture loader");
     orig_desc = (desc_fn)hook(F_DESC, (void *)hk_desc, "arrow descriptions");
-    // Renderer: let types 44..63 be drawn (all four sites checked first; all or none)
-    int rok = 1;
-    for (size_t i = 0; i < NRENDER; i++) rok &= memcmp((void *)(base + RENDER[i].va), RENDER[i].b, RENDER[i].n) == 0;
-    for (size_t i = 0; i < NRENDER && rok; i++) { uint8_t v = AM_NTYPES - 1; rok &= write_code((uint8_t *)(base + RENDER[i].va) + RENDER[i].at, &v, 1); }
+    orig_single = (single_fn)hook(F_SINGLE, (void *)hk_single, "pick arrow");
+
+    // Variant types (see "variant types"): caves in the 4 sprite sites, alias bytes, atlas growth.
+    int cok = caves_match(), want = 0;
+    for (int L = AM_FIRST_MOD + AM_NHOST; L < AM_MAXTYPES; L++) want += tdef[L].kind == K_SCRIPT;
+    if (want && cok && orig_single) {
+        int maxb = B_UNKNOWN + (want < B_LAST_ALIAS - B_UNKNOWN ? want : B_LAST_ALIAS - B_UNKNOWN);
+        int rows = maxb <= 64 ? 8 : maxb <= 128 ? 16 : 32;
+        aliases_ok = rows == 8 || grow_atlas(rows);
+        if (aliases_ok) atlas_rows = rows;
+        else logf_("atlas could not grow (game code differs): variant types have no picture or toolbar slot\n");
+    }
+    assign_aliases(aliases_ok);
+    if (nvariant_unaliased) logf_("%d variant type(s) beyond the %d picture slots: drawn grey, not in the toolbar\n", nvariant_unaliased, B_LAST_ALIAS - B_UNKNOWN);
+    finish_rows();
+    build_sprite_tab();
+    int rok = 0;
+    if (cok) {                       // the caves replace the old "draw 44..63" byte patches
+        rok = 1;
+        uint8_t *at = tramp_pool + 4096;
+        for (size_t i = 0; i < NCAVES && rok; i++) {
+            size_t n = build_cave(at, &CAVES[i]);
+            uint8_t patch[24]; uintptr_t to = (uintptr_t)at;
+            patch[0] = 0xff; patch[1] = 0x25; memset(patch + 2, 0, 4); memcpy(patch + 6, &to, 8);
+            memset(patch + 14, 0x90, CAVES[i].n - 14);
+            rok &= write_code((void *)(base + CAVES[i].va), patch, CAVES[i].n);
+            at += (n + 15) & ~(size_t)15;
+        }
+        variants_drawn = rok;
+    } else {                         // fallback: let types 44..63 be drawn (all four sites checked first)
+        rok = 1;
+        for (size_t i = 0; i < NRENDER; i++) rok &= memcmp((void *)(base + RENDER[i].va), RENDER[i].b, RENDER[i].n) == 0;
+        for (size_t i = 0; i < NRENDER && rok; i++) { uint8_t v = AM_NTYPES - 1; rok &= write_code((uint8_t *)(base + RENDER[i].va) + RENDER[i].at, &v, 1); }
+    }
     render_ok = rok;
 
     // main menu status line (all or nothing; any mismatch leaves the label alone)
@@ -1626,6 +2046,8 @@ static int install(void) {
         }
         menu_ok = ok;
     }
+    logf_("variant types: %d defined, %d with a picture slot, atlas %d rows, sprite caves %s, picking %s\n", nvariant_defined,
+          nvariant_defined - nvariant_unaliased, atlas_rows, variants_drawn ? "ok" : "NO", orig_single ? "ok" : "FAILED");
     logf_("ready: tracking %s, ticks %s, toolbar %s, sprites %s, names %s, types 44-63 drawn %s, direct input %s, projectiles %s, menu label %s\n", tracking ? "ok" : "FAILED",
           (orig_ut[0] && orig_ut[1] && orig_ut[2]) ? "ok" : "PARTIAL",
           (orig_toolbar && orig_toolcfg && orig_rights && orig_crights && orig_qpick && orig_ctlupd) ? "ok" : "PARTIAL",
@@ -1651,7 +2073,6 @@ static void start(void) {
     for (int i = 0; i < F_COUNT; i++)
         if (!code_ok(i)) { logf_("game build not recognised (function %d at %#lx differs); mods disabled\n", i, (unsigned long)FN[i].va); return; }
     load_mods();
-    finish_rows();
     install();
 }
 

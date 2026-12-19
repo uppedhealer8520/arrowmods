@@ -12,9 +12,15 @@
 #endif
 
 enum { AM_LUA = 1, AM_JS = 2, AM_NATIVE = 3, AM_PY = 4 };   // who owns a callback
-#define AM_NTYPES 64                  // arrow types 0..63 (6-bit type field; 0 = empty)
+#define AM_NTYPES 64                  // cell type bytes 0..63 (6-bit type field; 0 = empty)
 #define AM_NGAME  44                  // types 1..43 exist in the game and have engine send rules
-#define AM_FIRST_MOD 44               // mod types: 44..63
+#define AM_FIRST_MOD 44               // mod host types: 44..63
+// 2.4: every host type 44..63 stores 256 variants in the high byte of the arrow's extra, so a
+// mod type is a logical ID: L = host + variant * AM_NHOST (variant 0 = the host itself, so the IDs
+// 44..63 of older versions are unchanged). The pool is shared by all mods, in ID order.
+#define AM_NHOST 20
+#define AM_NVAR  256
+#define AM_MAXTYPES (AM_FIRST_MOD + AM_NHOST * AM_NVAR)   // logical IDs 1..5163
 
 // A callback: a script function (engine + ref) or a native one (fn + user). none: ref < 0 and !fn.
 typedef struct { int engine, ref; void *fn, *user; } AmCb;

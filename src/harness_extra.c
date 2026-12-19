@@ -22,6 +22,33 @@ static size_t collect_chunks(void *map, uint8_t (*ent)[16], size_t max) {
     for (size_t i = 0; i <= mask && n < max; i++) if (!(ctrl[i] & 0x80)) memcpy(ent[n++], ctrl - (i + 1) * 16, 16);
     return n;
 }
+// Save the map with the game's own encoder, load it back with load_preview and print the
+// loaded arrows (logical = 1: mod types as logical ID and the extra a mod sees).
+static VecU8 save_reload(int raw) {
+    static uint8_t ent[4096][16];
+    size_t n = collect_chunks(M, ent, 4096);
+    static uint8_t out[1 << 16]; memset(out, 0, sizeof out); uint32_t cnt = 0;
+    ((build_save_fn)(base + VA_BUILD_SAVE))(out, ent, n, NULL, NULL, NULL, &cnt, (void *)(base + VA_IS_SAVEABLE));
+    VecU8 enc = {0};
+    ((encode_save_fn)(base + VA_ENCODE_SAVE))(&enc, out);
+    printf("saved: %zu chunks, %zu bytes (count field %u)\n", n, enc.len, cnt);
+    static uint64_t lo[1024]; memset(lo, 0, sizeof lo);
+    ((load_preview_fn)(base + VA_LOAD_PREVIEW))(lo, enc.ptr, enc.len);
+    if (raw) { printf("load_preview out:"); for (int i = 0; i < 6; i++) printf(" %#llx", (unsigned long long)lo[i]); printf("\n"); }
+    // lo[0..2] = Vec<(u32 key, Rc<RefCell<Chunk>>)>: the loaded chunks
+    uint8_t *e = (uint8_t *)lo[1];
+    for (size_t i = 0; i < lo[2]; i++) {
+        uint32_t k = *(uint32_t *)(e + i * 16); uint8_t *c = *(uint8_t **)(e + i * 16 + 8);
+        int cx = (int16_t)(k >> 16), cy = (int16_t)k;
+        for (int idx = 0; idx < 256; idx++) {
+            uint8_t *r = c + CH_CELLS + idx * 12;
+            if (!r[R_TYPE]) continue;
+            if (raw) printf("loaded: (%d,%d) type %d rot %d\n", cx * 16 + (idx & 15), cy * 16 + (idx >> 4), r[R_TYPE], r[R_ROT] & 3);
+            else if (is_host(r[R_TYPE])) printf("loaded: (%d,%d) L%d e%d rot %d\n", cx * 16 + (idx & 15), cy * 16 + (idx >> 4), rec_logical(r), rec_extra(r), r[R_ROT] & 3);
+        }
+    }
+    return enc;
+}
 static void t50(void) {
     for (int i = 0; i < 3; i++) step();
     int types[] = { 44, 50, 63 };
@@ -34,30 +61,12 @@ static void t50(void) {
         for (int k = 0; k < 3; k++) { uint8_t *r = rec_at(M, k * 2, 0); printf("  (%d,0) type %d rot %d sig %d", k * 2, r ? r[R_TYPE] : -1, r ? r[R_ROT] & 3 : -1, r ? r[R_SIGNAL] : -1); }
         printf("\n");
     }
-    static uint8_t ent[4096][16];
-    size_t n = collect_chunks(M, ent, 4096);
-    static uint8_t out[8192]; memset(out, 0, sizeof out); uint32_t cnt = 0;
-    ((build_save_fn)(base + VA_BUILD_SAVE))(out, ent, n, NULL, NULL, NULL, &cnt, (void *)(base + VA_IS_SAVEABLE));
-    VecU8 enc = {0};
-    ((encode_save_fn)(base + VA_ENCODE_SAVE))(&enc, out);
-    printf("saved: %zu chunks, %zu bytes (count field %u)\n", n, enc.len, cnt);
-    static uint64_t lo[1024]; memset(lo, 0, sizeof lo);
-    ((load_preview_fn)(base + VA_LOAD_PREVIEW))(lo, enc.ptr, enc.len);
-    printf("load_preview out:"); for (int i = 0; i < 6; i++) printf(" %#llx", (unsigned long long)lo[i]); printf("\n");
-    // lo[0..2] = Vec<(u32 key, Rc<RefCell<Chunk>>)>: the loaded chunks
-    uint8_t *e = (uint8_t *)lo[1];
-    for (size_t i = 0; i < lo[2]; i++) {
-        uint32_t k = *(uint32_t *)(e + i * 16); uint8_t *c = *(uint8_t **)(e + i * 16 + 8);
-        int cx = (int16_t)(k >> 16), cy = (int16_t)k;
-        for (int idx = 0; idx < 256; idx++) {
-            uint8_t *r = c + CH_CELLS + idx * 12;
-            if (r[R_TYPE]) printf("loaded: (%d,%d) type %d rot %d\n", cx * 16 + (idx & 15), cy * 16 + (idx >> 4), r[R_TYPE], r[R_ROT] & 3);
-        }
-    }
+    VecU8 enc = save_reload(1);
     FILE *f = fopen("t50_save.bin", "wb"); if (f) { fwrite(enc.ptr, 1, enc.len, f); fclose(f); }
 }
 #else
 static void t50(void) { printf("t50: Linux only\n"); }
+static VecU8 save_reload(int raw) { (void)raw; printf("save/load: Linux only\n"); return (VecU8){0}; }
 #endif
 
 // ---- API 2 scenarios (AM_API2=1) with the mods in src/tests/mods.
@@ -159,11 +168,150 @@ static void api2(void) {
     }
 }
 
+// ---- 2.4 variant types (AM_MANY=1) with the mods in src/tests/many: more than 20 mod types.
+typedef uint64_t (*encode_fn)(const uint8_t *rec, uint32_t cell, const void *info);
+#ifdef _WIN32
+#define VA_ENCODE 0x7c39b0
+#else
+#define VA_ENCODE 0x47621a0
+#endif
+static void put_L(int x, int y, int L, int rot) {     // a logical type: host cell + variant in extra
+    put(x, y, L_host(L), rot);
+    if (L_var(L)) g_set_extra(M, x, y, L_var(L) << 8, 0);
+}
+static void show_L(int t, const int (*c)[2], int n) {
+    printf("t%-3d", t);
+    for (int i = 0; i < n; i++) {
+        uint8_t *r = rec_at(M, c[i][0], c[i][1]);
+        if (!r || !r[R_TYPE]) { printf(" | (%d,%d) --", c[i][0], c[i][1]); continue; }
+        printf(" | (%d,%d) L%d s%d e%d", c[i][0], c[i][1], rec_logical(r), r[R_SIGNAL], rec_extra(r));
+    }
+    printf("\n");
+}
+static void many(void) {
+    static const char *keys[] = { "m_bulk:t1", "m_bulk:t19", "m_bulk:t20", "m_bulk:t21", "m_bulk:t22", "m_bulk:t25",
+                                  "m_bulk:t26", "m_bulk:t30", "n_js:first", "n_js:second", "n_js:third", "old:gone" };
+    for (int i = 0; i < 12; i++) {
+        int L = am_type_lookup(keys[i]);
+        printf("%-12s L %-3d host %-3d variant %d byte %d\n", keys[i], L, L ? L_host(L) : 0, L ? L_var(L) : 0, L ? L_byte(L) : 0);
+    }
+    printf("atlas rows %d, variants drawn %d, aliases ok %d, pages %d, page row:", atlas_rows, variants_drawn, aliases_ok, npages);
+    for (int i = 0; i < pagerow.n; i++) printf(" %d", pagerow.t[i]);
+    printf("\nhost row:");
+    for (int i = 0; i < hostrow.n; i++) printf(" %d", hostrow.t[i]);
+    printf("\n");
+    // hover text for toolbar bytes: a host (variant 0), aliases, the "unknown variant" byte
+    {
+        int bytes[] = { 44, 65, 67, 78, 79, B_UNKNOWN };
+        for (int k = 0; k < 6; k++) for (int f = 0; f < 2; f++) {
+            static const char *fk[] = { "name", "activation" };
+            uint64_t o[3] = {0};
+            ((desc_fn)(base + FN[F_DESC].va))(o, 0, fk[f], strlen(fk[f]), (uint32_t)bytes[k]);
+            if (o[0] == (uint64_t)-1) printf("text byte %d %s: (none)\n", bytes[k], fk[f]);
+            else printf("text byte %d %s: %.*s\n", bytes[k], fk[f], (int)o[2], (const char *)(uintptr_t)o[1]);
+        }
+    }
+    // the sprite byte the renderer gets for a cell (encode_chunk_arrow_instance, through the cave)
+    {
+        int Ls[] = { 1, 44, 63, 64, 67, 75, 77 };
+        uint8_t info[64] = {0};
+        printf("encoded sprite byte:");
+        for (int k = 0; k < 7; k++) {
+            uint8_t rec[12] = {0};
+            int L = Ls[k];
+            rec[R_TYPE] = (uint8_t)L_host(L); rec[1] = (uint8_t)L_var(L); rec[0] = 5;
+            uint64_t o = ((encode_fn)(base + VA_ENCODE))(rec, 3, info);
+            printf(" L%d->%d", L, (int)((o >> 16) & 0xff));
+        }
+        uint8_t rec[12] = {0}; rec[R_TYPE] = 45; rec[1] = 200;    // a variant nobody defined
+        uint64_t o = ((encode_fn)(base + VA_ENCODE))(rec, 3, info);
+        printf(" undefined->%d\n", (int)((o >> 16) & 0xff));
+    }
+    // picking a toolbar byte: what SelectedMap gets
+    {
+        int bytes[] = { 1, 44, 65, 67, 78 };
+        printf("picked:");
+        for (int k = 0; k < 5; k++) {
+            uint64_t pk = am_unalias_packed(((uint64_t)bytes[k] << 16) | (1ull << 24));
+            printf(" byte %d -> type %d extra %#x rot %d;", bytes[k], (int)((pk >> 16) & 0xff), (unsigned)(pk & 0xffff), (int)((pk >> 24) & 0xff));
+        }
+        printf("\n");
+    }
+    // the atlas: grown, mod pictures in their cells
+    if (orig_tex) {
+        uint64_t out[5] = {0};
+#ifdef _WIN32
+        const uint8_t *atlas = (const uint8_t *)(base + 0x2571583);
+#else
+        const uint8_t *atlas = (const uint8_t *)(base + 0x131a3e4);
+#endif
+        ((tex_fn)(base + FN[F_TEX].va))(out, atlas, 0x1ed1b, "atlas.png", 9);
+        ImageBuf *im = (ImageBuf *)out;
+        printf("atlas %ux%u:", im->w, im->h);
+        int bytes[] = { 44, 45, 64, 65, 67, 76, 78, 79 };
+        for (int k = 0; k < 8; k++) {
+            int idx = bytes[k] - 1, x0 = (idx % 8) * CELL, y0 = (idx / 8) * CELL;
+            unsigned a = 0, r = 0, g = 0, b = 0;
+            if ((uint32_t)(y0 + CELL) <= im->h)
+                for (int y = 0; y < CELL; y += 4) for (int x = 0; x < CELL; x += 4) {
+                    const uint8_t *p = im->ptr + ((size_t)(y0 + y) * 2048 + x0 + x) * 4;
+                    r += p[0]; g += p[1]; b += p[2]; a += p[3];
+                }
+            const char *what = !a ? "empty" : (r == g && g == b) ? "grey" : g > r / 2 && r > b ? "gold" : r > g && r > b ? "red" : "blue";
+            printf(" %d:%s", bytes[k], what);
+        }
+        printf("\n");
+    }
+    // toolbar rows: a fake group list as the toolbar gets it, and as Controls gets it
+    {
+        VecU8 g0 = { 2, game_alloc(2), 2 }; g0.ptr[0] = 1; g0.ptr[1] = 2;
+        VecVecU8 v = { 1, game_alloc(sizeof(VecU8)), 1 }; v.ptr[0] = g0;
+        static uint8_t ctl[0x1000]; memset(ctl, 0, sizeof ctl);
+        VecVecU8 *cv = (VecVecU8 *)(ctl + 0x9e0);
+        add_rows(&v); add_rows_to(cv, 1); add_rows_to(cv, 1);
+        void (*pr)(const char *, VecVecU8 *) = NULL; (void)pr;
+#define PRINT_ROWS(tag, vv) do { printf("%s:", tag); for (size_t i = 0; i < (vv)->len; i++) { printf(" ["); for (size_t j = 0; j < (vv)->ptr[i].len; j++) printf("%s%d", j ? "," : "", (vv)->ptr[i].ptr[j]); printf("]"); } printf("\n"); } while (0)
+        PRINT_ROWS("toolbar rows", &v);
+        PRINT_ROWS("controls rows", cv);
+        void *saved = ui_toolbar; ui_toolbar = NULL; ui_controls = ctl;
+        am_page_set(1); PRINT_ROWS("page 2, controls", cv);
+        am_page_set(2); PRINT_ROWS("page 3", cv);
+        am_page_set(3); PRINT_ROWS("page 4 = page 1", cv);
+        am_page_next_mod(1); printf("next mod -> page %d\n", page + 1);
+        am_page_next_mod(1); printf("next mod -> page %d\n", page + 1);
+        am_page_next_mod(-1); printf("previous mod -> page %d\n", page + 1);
+        am_page_set(0); ui_toolbar = saved; ui_controls = NULL;
+    }
+    // behaviour per variant: same host 44, three variants with different rules; fed from the left
+    for (int i = 0; i < 3; i++) step();
+    int t1 = am_type_lookup("m_bulk:t1"), t20 = am_type_lookup("m_bulk:t20"), t21 = am_type_lookup("m_bulk:t21");
+    int t25 = am_type_lookup("m_bulk:t25"), t26 = am_type_lookup("m_bulk:t26"), second = am_type_lookup("n_js:second");
+    int Ls[3] = { t1, t20, t21 };           // hosts 44, 44+? (printed above), forward / right / forward
+    for (int k = 0; k < 3; k++) {
+        int y = k * 4;
+        put(0, y, T_NORMAL, 1); put_L(1, y, Ls[k], 1); put(2, y, T_NORMAL, 1); put(1, y + 1, T_NORMAL, 2);
+    }
+    // t25 counts powered ticks in extra (variant kept); t26 places n_js:third in front of it
+    put(0, 20, T_NORMAL, 1); put_L(1, 20, t25, 1);
+    put(0, 24, T_NORMAL, 1); put_L(1, 24, t26, 1);
+    // the JS "second" (late) next to a t25 cell, to see get() from JS: logical type and low extra
+    put(0, 28, T_NORMAL, 1); put_L(1, 28, t25, 1); g_set_extra(M, 1, 28, (L_var(t25) << 8) | 9, 0); put_L(2, 28, second, 1); put(3, 28, T_NORMAL, 1);
+    for (int i = 0; i < 3; i++) step();
+    static const int C[][2] = { {1,0},{2,0},{1,1}, {1,4},{2,4},{1,5}, {1,8},{2,8},{1,9} };
+    static const int D[][2] = { {1,20}, {1,24}, {2,24}, {1,28}, {2,28} };
+    printf("== variants of one pool: t1 (forward), t20 (right), t21 (forward)\n");
+    for (int t = 0; t < 4; t++) { if (t == 1) for (int k = 0; k < 3; k++) g_add_in(M, 0, k * 4, 0); step(); show_L(t, C, 9); }
+    printf("== t25 counts in extra, t26 places a JS type, JS late reads a variant\n");
+    for (int t = 0; t < 6; t++) { if (t >= 1 && t <= 3) { g_add_in(M, 0, 20, 0); g_add_in(M, 0, 24, 0); g_add_in(M, 0, 28, 0); } step(); show_L(t, D, 5); }
+    if (getenv("AM_MANYSAVE")) { printf("== save and load back (variants are kept)\n"); save_reload(0); }
+}
+
 static void extra(void) {
     if (getenv("AM_NAMES")) { names(); return; }
     if (getenv("AM_MENU")) { menu(); return; }
     if (getenv("AM_T50")) { t50(); return; }
     if (getenv("AM_API2")) { api2(); return; }
+    if (getenv("AM_MANY")) { many(); return; }
     for (int i = 0; i < 3; i++) step();
     int p1[] = { 1 }, held[] = { 1, 2, 3 };
     // A: feed -> sender (facing right) -> junk -> receiver 6 ahead (facing up) -> plain arrow above

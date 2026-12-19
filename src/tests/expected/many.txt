@@ -1,0 +1,49 @@
+m_bulk:t1    L 44  host 44  variant 0 byte 44
+m_bulk:t19   L 63  host 63  variant 0 byte 63
+m_bulk:t20   L 64  host 44  variant 1 byte 65
+m_bulk:t21   L 65  host 45  variant 1 byte 66
+m_bulk:t22   L 66  host 46  variant 1 byte 67
+m_bulk:t25   L 69  host 49  variant 1 byte 70
+m_bulk:t26   L 70  host 50  variant 1 byte 71
+m_bulk:t30   L 74  host 54  variant 1 byte 75
+n_js:first   L 75  host 55  variant 1 byte 76
+n_js:second  L 76  host 56  variant 1 byte 77
+n_js:third   L 77  host 57  variant 1 byte 78
+old:gone     L 0   host 0   variant 0 byte 0
+atlas rows 16, variants drawn 1, aliases ok 1, pages 3, page row: 44 45 46 47 48 49 51 52 53 54 55 56 57 58 59 60
+host row: 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59 60 61 62 63
+text byte 44 name: Bulk 1
+text byte 44 activation: Bulk test type 1.
+text byte 65 name: Bulk 20
+text byte 65 activation: Bulk test type 20.
+text byte 67 name: Bulk 22
+text byte 67 activation: Bulk test type 22.
+text byte 78 name: JS Third
+text byte 78 activation: (none)
+text byte 79 name: Mod arrow (mod not loaded)
+text byte 79 activation: A mod arrow type whose mod is not installed.
+text byte 64 name: Mod arrow (mod not loaded)
+text byte 64 activation: A mod arrow type whose mod is not installed.
+encoded sprite byte: L1->1 L44->44 L63->63 L64->65 L67->68 L75->76 L77->78 undefined->64
+picked: byte 1 -> type 1 extra 0 rot 1; byte 44 -> type 44 extra 0 rot 1; byte 65 -> type 44 extra 0x100 rot 1; byte 67 -> type 46 extra 0x100 rot 1; byte 78 -> type 57 extra 0x100 rot 1;
+atlas 2048x4096: 44:red 45:grey 64:grey 65:grey 67:blue 76:gold 78:grey 79:empty
+toolbar rows: [1,2] [44,45,46,47,48,49,51,52,53,54,55,56,57,58,59,60]
+controls rows: [44,45,46,47,48,49,51,52,53,54,55,56,57,58,59,60] [44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63]
+page 2, controls: [61,62,63,65,66,67,68,69,70,71,72,73,74,75,76,77] [44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63]
+page 3: [78] [44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63]
+page 4 = page 1: [44,45,46,47,48,49,51,52,53,54,55,56,57,58,59,60] [44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63]
+next mod -> page 2
+next mod -> page 1
+previous mod -> page 2
+== variants of one pool: t1 (forward), t20 (right), t21 (forward)
+t0   | (1,0) L44 s0 e0 | (2,0) L1 s0 e0 | (1,1) L1 s0 e0 | (1,4) L64 s0 e0 | (2,4) L1 s0 e0 | (1,5) L1 s0 e0 | (1,8) L65 s0 e0 | (2,8) L1 s0 e0 | (1,9) L1 s0 e0
+t1   | (1,0) L44 s0 e0 | (2,0) L1 s0 e0 | (1,1) L1 s0 e0 | (1,4) L64 s0 e0 | (2,4) L1 s0 e0 | (1,5) L1 s0 e0 | (1,8) L65 s0 e0 | (2,8) L1 s0 e0 | (1,9) L1 s0 e0
+t2   | (1,0) L44 s4 e0 | (2,0) L1 s0 e0 | (1,1) L1 s0 e0 | (1,4) L64 s4 e0 | (2,4) L1 s0 e0 | (1,5) L1 s0 e0 | (1,8) L65 s4 e0 | (2,8) L1 s0 e0 | (1,9) L1 s0 e0
+t3   | (1,0) L44 s0 e0 | (2,0) L1 s1 e0 | (1,1) L1 s0 e0 | (1,4) L64 s0 e0 | (2,4) L1 s0 e0 | (1,5) L1 s1 e0 | (1,8) L65 s0 e0 | (2,8) L1 s1 e0 | (1,9) L1 s0 e0
+== t25 counts in extra, t26 places a JS type, JS late reads a variant
+t0   | (1,20) L69 s0 e0 | (1,24) L70 s0 e0 | (2,24) -- | (1,28) L69 s0 e9 | (2,28) L76 s0 e0
+t1   | (1,20) L69 s0 e0 | (1,24) L70 s0 e0 | (2,24) -- | (1,28) L69 s0 e9 | (2,28) L76 s0 e0
+t2   | (1,20) L69 s4 e1 | (1,24) L70 s4 e0 | (2,24) L77 s0 e7 | (1,28) L69 s4 e10 | (2,28) L76 s0 e0
+t3   | (1,20) L69 s4 e2 | (1,24) L70 s4 e0 | (2,24) L77 s0 e7 | (1,28) L69 s4 e11 | (2,28) L76 s4 e0
+t4   | (1,20) L69 s4 e3 | (1,24) L70 s4 e0 | (2,24) L77 s0 e7 | (1,28) L69 s4 e12 | (2,28) L76 s4 e0
+t5   | (1,20) L69 s0 e3 | (1,24) L70 s0 e0 | (2,24) L77 s0 e7 | (1,28) L69 s0 e12 | (2,28) L76 s4 e0
