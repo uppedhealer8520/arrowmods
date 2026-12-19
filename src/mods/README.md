@@ -1,4 +1,4 @@
-# Logic Arrows mods (arrowmods 2.3, mod API 2)
+# Logic Arrows mods (arrowmods 2.4, mod API 2)
 
 Put mods in this `mods` folder, next to `dwmapi.dll` (Windows) or `arrowmods.so` (Linux).
 A mod is one file (`mods/mymod.lua`, `mods/mymod.js`, `mods/mymod.py`) or a folder with a
@@ -26,7 +26,7 @@ API 1 mods (written for arrowmods 1.x) still work unchanged.
 ```lua
 -- mods/splitter/main.lua: a brand-new arrow that sends to its left and right
 arrows.define {
-  key = "splitter",                    -- a new arrow type; arrowmods picks its ID (44..63)
+  key = "splitter",                    -- a new arrow type; arrowmods picks its ID (44 and up)
   name = "Splitter",                   -- shown in the game's hover text
   desc = "Sends a signal to its left and right.",
   sprite = "splitter.png",             -- optional, draw it pointing up
@@ -40,15 +40,16 @@ drawn, and it sends with the same timing as a normal arrow. Add `tick` for behav
 ## Checking that mods loaded
 
 The build label in the main menu's bottom-right corner gets a second line, for example
-`arrowmods 2.3: 3 mods` or `arrowmods 2.3: 2 mods, 1 failed, see log`. A mod counts as failed
+`arrowmods 2.4: 3 mods` or `arrowmods 2.4: 2 mods, 1 failed, see log`. A mod counts as failed
 when loading it logged an error; `arrowmods.log` has the details. If the label is unchanged,
 arrowmods is not running (or the game was updated).
 
 ## Arrow types
 
-- **New types** (`key = "name"`): you get an ID from 44 to 63. IDs are kept in `arrowmods.ids`
-  next to the DLL, so a type keeps its ID and saved maps keep their arrows. **Keep that file.**
-  Twenty mod types exist in total. `define` returns the ID.
+- **New types** (`key = "name"`): you get an ID from 44 up (5120 mod types in total, shared by
+  all mods). IDs are kept in `arrowmods.ids` next to the DLL, so a type keeps its ID and saved
+  maps keep their arrows. **Keep that file.** `define` returns the ID. The first 210 mod types
+  get their own picture and toolbar slot; any beyond that still work but look like a grey arrow.
 - **Taking over a game type** (`type = N`, 1..43): your behaviour is added on top of what the game
   does. Taking over 32 or 36..41 replaces the greenarrows mod's arrows. 42 (Logger) and 43
   (Interval) are real game arrows in this build, despite the names `arrows.types.FREE_1` and
@@ -80,8 +81,8 @@ local ID = arrows.define {
 
 - `a.x`, `a.y`: position. Up is y - 1.
 - `a.rot`: 0 up, 1 right, 2 down, 3 left. `a.flip`: true or false.
-- `a.extra`: a number from 0 to 65535 stored in the arrow and saved with the map. Use it for the
-  arrow's own state.
+- `a.extra`: a number stored in the arrow and saved with the map. Use it for the arrow's own
+  state. For your own (`key`) types it is 0 to 255; for the game's types 0 to 65535.
 - `a.signal`: the arrow's current signal colour (0 means none).
 - `a.powered`: true if a signal reaches it this tick. This follows the game's own rules: it is
   true on exactly the ticks a normal arrow in the same place would light up, including a signal
@@ -164,7 +165,8 @@ new types arrowmods sends while the arrow is powered. Either way the timing is a
 - `name` and `desc` appear in the game's hover text (`desc` as the line saying what it does).
 - `arrows.toolbar{ ... }` adds a row of your own, up to 16 arrows. Rows get the F-keys from F8
   on, in load order. Every type defined with `toolbar = true` that no row holds yet goes in one
-  "Mods" row after all of them.
+  "Mods" row after all of them. That row shows 16 at a time: in the Windows build press `]` / `[`
+  for the next / previous page, Shift+`]` / Shift+`[` to jump to the next / previous mod.
 
 ## Python
 

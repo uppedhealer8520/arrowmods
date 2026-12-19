@@ -1,6 +1,6 @@
 # arrowmods: developer notes
 
-**arrowmods 2.3** (2026-12-18, glow = any signal colour 0..255; 2.2: script mods sandboxed, native plugins need arrowmods-trust.txt). Contract: API.md. Mod author guide: src/mods/README.md.
+**arrowmods 2.4** (2026-12-19, prototype on branch more-types: up to 5120 mod arrow types through variants; 2.3: glow = any signal colour 0..255; 2.2: script mods sandboxed, native plugins need arrowmods-trust.txt). Contract: API.md. Mod author guide: src/mods/README.md.
 C++ kit: sdk/cpp. Python example: sdk/python.
 Tests: `cd src && tests/run.sh` (add `--win` for the Windows build under Wine, `--update` to
 re-record expected output after checking the diff).
@@ -34,7 +34,7 @@ only works on a machine set up that way.
   claims, late phase).
 - Power sources for managed arrows: normal signals, direct input (key bindings, key mode;
   hook on add_incoming_signal) and projectiles (hook on projectile_incoming, `hit` flag).
-- Main menu: the build label gets "arrowmods 2.3: N mods[, N failed, see log]".
+- Main menu: the build label gets "arrowmods 2.4: N mods[, N failed, see log]".
 - No arrow behaviour of its own. The green and wireless arrows are the `greenarrows` mod
   (src/mods/greenarrows, priority 100, rows F8 and F9).
 
@@ -72,9 +72,26 @@ only works on a machine set up that way.
   restore_snapshot, Controls::handle_paste_result, arrow_catalog::categories,
   LevelPrediction::step.
 
-## Idea (not started): more than 20 new arrows through variants
+## Variant types (2.4, prototype)
 
 Hard limit is 63 real IDs (widening the 6-bit field means rewriting cell packing everywhere).
-Instead use 44..63 as hosts: the extra high byte = variant (256 per host), low byte = state.
-Hard parts: per-variant sprites need a render hook that picks a sprite by extra (main risk),
-and the toolbar places types, not variants, so it needs a variant picker.
+So 44..63 are hosts: the extra high byte = variant (256 per host), low byte = the mod's state.
+Logical ID L = host + 20 * variant (44..63 = variant 0, exactly the old IDs), max 5163; one
+shared pool in arrowmods.ids. Mods only ever see logical IDs and the low byte of extra.
+- Sprites: the 4 sprite-index sites (render_base x2, push_signal_highlight_instance,
+  encode_chunk_arrow_instance) jump to generated code that maps (host, variant) to a sprite
+  byte through a 256x256 table. Bytes: 44..63 hosts, 64 = grey "unknown variant", 65..254 =
+  variant types in ID order ("alias bytes", max 190). The atlas grows to 16 or 32 rows of cells
+  (2048x4096 / 2048x8192); the 3 WGSL shaders that assume 8 rows and the 3 UI icon functions
+  (cell height = height / 8, type limit 63) are patched. Variant types beyond 190 work but draw
+  grey and get no toolbar slot.
+- Toolbar: slots hold alias bytes; hooking SelectedMap::set_single_arrow_with_payloads turns an
+  alias into host + extra before anything is placed, so maps only ever hold real cells. Controls
+  also gets a hidden row with all used hosts, so pasting variant arrows is allowed.
+- The Mods row is paged (16 per page). Keys, Windows build only (GetAsyncKeyState while the
+  game window has focus): `]` / `[` next / previous page, Shift+`]` / Shift+`[` next / previous
+  mod. Linux native: page 1 only.
+- Harness suite `many` (tests/many): IDs, arrowmods.ids, names, encoded sprite bytes, atlas,
+  pages, picking, behaviour per variant; `many_save` (Linux): save and load keep the variant.
+- Not checked by the harness: the patched shaders compiling, the tall atlas being accepted by
+  the GPU, icons in the toolbar, copy/paste and undo of variant arrows, the page keys.

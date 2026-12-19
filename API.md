@@ -27,13 +27,20 @@ and can be changed.
 ## Arrow types and IDs
 
 - 1..43: the game's types. A mod may take one over with `type = N` (API 1 behaviour).
-- 44..63: mod types. A mod asks by name, arrowmods assigns the ID **(decided)**:
+- 44..5163: mod types (2.4; 44..63 before). A mod asks by name, arrowmods assigns the ID **(decided)**:
   ```lua
   local SPLIT = arrows.define { key = "splitter", name = "Splitter", ... }   -- returns the ID
   ```
 - IDs are kept in `arrowmods.ids` next to the DLL/.so, one line per type: `mod:key = 47`.
   An ID is reused on every later start, so saved maps keep their arrows. A removed mod keeps its
-  IDs reserved. If all 20 are used, `define` fails with an error in the log.
+  IDs reserved. One pool shared by all mods; a new key takes the lowest free ID. If all 5120
+  are used, `define` fails with an error in the log.
+- 2.4: IDs above 63 are stored as a host type 44..63 with the variant in the high byte of
+  `extra`. Mods never see that: `get`, `a.type` and `set` use the ID, and `extra` of a mod type
+  is 0..255 (game types keep 0..65535). The first 190 IDs above 63 get their own sprite and
+  toolbar slot; later ones work but draw as a grey arrow and are left out of the toolbar.
+- The "Mods" toolbar row holds 16 types per page. Windows build: `]` / `[` flip pages,
+  Shift+`]` / Shift+`[` jump to the next / previous mod.
 - `arrows.type("othermod:key")` looks up another mod's ID (nil if not loaded). Mods load in
   alphabetical order, so look up at tick time or name your mod to load later.
 
@@ -76,8 +83,8 @@ Load time (top level of the mod only):
 | Call | What it does |
 | --- | --- |
 | `define{ key, type, name, desc, sprite, rules, glow, toolbar, tick, late }` | define or take over a type, returns its ID. `key` for a new type, `type` for 1..43 |
-| `rules(id, { colour, targets })`, `rules(id, nil)` | send rules, for any type 1..63 |
-| `sprite(id, "file.png")` | sprite, for any type 1..63 |
+| `rules(id, { colour, targets })`, `rules(id, nil)` | send rules, for any type 1..5163 |
+| `sprite(id, "file.png")` | sprite, for any type 1..5163 |
 | `toolbar{ ids... }` | add a toolbar row |
 | `on_tick(fn)`, `on_late(fn)` | global callbacks for phases 3 and 5 |
 | `type("mod:key")` | ID of another mod's type |
@@ -147,7 +154,7 @@ An ID 44..63 whose mod isn't loaded shows "Mod arrow (mod not loaded)" and the r
 
 ## Out of scope for API 2
 
-- More than 63 types (variants, see README).
+- A picker for variant types beyond the 190 with a toolbar slot.
 - Hooks outside the tick (on place, on remove, on click), UI, sounds.
 
 ## Order of work
@@ -177,6 +184,6 @@ An ID 44..63 whose mod isn't loaded shows "Mod arrow (mod not loaded)" and the r
   hooks `projectile_incoming`: a managed arrow hit by one is powered in that same tick, and
   callbacks see `hit` = true (`AmArrow.hit`, the last field, so older plugins are unaffected).
 - **Main menu label.** The build label in the main menu gets a second line,
-  "arrowmods 2.3: N mods", plus ", N failed, see log" when a mod logged a load error.
+  "arrowmods 2.4: N mods", plus ", N failed, see log" when a mod logged a load error.
 - **Types 42 and 43** are the game's Logger and Interval, not free types (the names
   `FREE_1`/`FREE_2` are kept for compatibility).
