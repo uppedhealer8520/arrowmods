@@ -14,7 +14,7 @@ and can be changed.
    acceptance test (the built-in code was removed in 2.1).
 3. Lua, JavaScript, Python (2.1) and C/C++ all see the same API. The C ABI is the source of truth; Lua and JS
    are bindings over it.
-4. API 1 mods (example_lua, example_js) keep working unchanged.
+4. API 1 mods keep working unchanged.
 
 ## Feasibility (checked)
 

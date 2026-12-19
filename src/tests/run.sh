@@ -4,7 +4,7 @@
 #   tests/run.sh --win      also the Windows build under Wine (~/la-harness/win)
 #   tests/run.sh --update   rewrite tests/expected from this run (check the diff in git first)
 # Suites:
-#   main      green arrows (greenarrows mod), example mods (Lua splitter, JS counter), rules, sprites, toolbar
+#   main      green arrows (greenarrows mod), API 1 mods (tests/compat: Lua splitter, JS counter), rules, sprites, toolbar
 #   extra     wireless, one-tick block, detector, mirror, contention (greenarrows mod). The expected
 #             output was made by the old built-in C green code: the mod must match it exactly.
 #   api2      API 2 test mods (tests/mods) + greenarrows: new types, claims, late phase, JS, Python,
@@ -26,7 +26,7 @@ for a in "$@"; do case $a in --update) update=1;; --win) win=1;; esac; done
 make -s harness plugins ${MAKEARGS:-} >/dev/null || { echo "build failed"; exit 1; }
 
 mkdir -p "$WORK/ex/mods" "$WORK/green/mods" "$WORK/api2"
-cp -r mods/example_lua mods/example_js mods/greenarrows "$WORK/ex/mods/"
+cp -r tests/compat/example_lua tests/compat/example_js mods/greenarrows "$WORK/ex/mods/"
 cp -r mods/greenarrows "$WORK/green/mods/"
 cp -r tests/mods "$WORK/api2/"; cp -r mods/greenarrows "$WORK/api2/mods/"
 rm -f "$WORK/api2/mods/e_native/plugin.dll" "$WORK/api2/mods/e_native/plugin.cpp"

@@ -46,8 +46,6 @@ only works on a machine set up that way.
   The user decided to keep N as it is (2026-12-18).
 - Mod state outside the map (Lua tables, e.g. greenarrows' detector and receiver memory) is not
   saved. Use `extra` for anything that must survive a reload.
-- The example mods (example_lua, example_js) take over types 42 and 43, which are the game's
-  Logger and Interval. They should define new types instead.
 - Not yet seen in the real game: projectile power, the menu label, tooltips of mod types,
   saving and reloading a map with mod types.
 - Never tested on real Windows (only Wine and Proton).

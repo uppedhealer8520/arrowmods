@@ -34,4 +34,4 @@ SECURITY
   Only 2.3 is supported; earlier releases lack these protections.
 
 WRITING MODS
-  See mods/README.md. Examples: mods/example_lua (Lua) and mods/example_js (JavaScript).
+  See mods/README.md. Full example: mods/greenarrows/main.lua.

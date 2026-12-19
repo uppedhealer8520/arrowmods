@@ -209,11 +209,8 @@ or for Linux: `g++ -std=c++20 -O2 -shared -fPIC -fvisibility=hidden -I<src> -o p
 `tests/mods/e_native/plugin.cpp` is a working example. The C API has the same functions as the
 table above (`host->move(...)` etc.); see the comments in `am_plugin.h`.
 
-## Examples
+## Example
 
-- `example_lua/main.lua`: a Splitter (type 42). While powered, it sends left and right.
-- `example_js/main.js`: a Counter (type 43). It counts powered ticks in `extra` and pulses forward
-  every 4th one.
 - `greenarrows/main.lua`: the whole green and wireless rows written as a mod. It matches the
   old built-in code tick for tick (checked in the test harness).
 
