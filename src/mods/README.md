@@ -167,7 +167,7 @@ new types arrowmods sends while the arrow is powered. Either way the timing is a
   the game's). Rows get the F-keys after the game's, in load order.
 - Every type defined with `toolbar = true` that no row holds goes on the mod pages. In the
   Windows build press `]` to switch the whole toolbar to them: each mod gets its own groups of 5,
-  8 groups a page. `]` / `[` go to the next / previous page (after the last comes the normal
+  9 groups a page. `]` / `[` go to the next / previous page (after the last comes the normal
   toolbar again), Shift+`]` / Shift+`[` jump to the next / previous mod.
 
 ## Python

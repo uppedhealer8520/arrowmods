@@ -91,7 +91,7 @@ shared pool in arrowmods.ids. Mods only ever see logical IDs and the low byte of
 - Toolbar pages. The game shows groups of up to 5 slots (refresh_layout -> reconcile_layout
   makes a Vec<[u8; 5]>; the default toolbar is 8 groups of 2..5). Page 1 is the normal toolbar
   (game groups + mods' arrows.toolbar rows). Mod pages hold only the other mod types: groups
-  of 5, a new group for each mod, 8 groups a page. A flip swaps GameToolbarUi's whole group list
+  of 5, a new group for each mod, 9 groups a page. A flip swaps GameToolbarUi's whole group list
   (+0x1e8) and calls refresh_layout; page 1's own list is kept aside and put back unchanged.
   A flip is skipped if the list isn't the one arrowmods last saw (toolbar freed or rebuilt);
   set_player_rights (map opened) frees the kept list and starts on page 1 again. Controls'

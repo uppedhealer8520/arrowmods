@@ -439,7 +439,7 @@ typedef struct { size_t cap; VecU8 *ptr; size_t len; } VecVecU8;
 #define MAX_ROWS 12
 #define MAX_ROW_LEN 16
 #define GROUP_SLOTS 5              // slots in one toolbar group (the game's layout is [u8; 5])
-#define PAGE_GROUPS 8              // groups on one mod page (the game's own toolbar has 8)
+#define PAGE_GROUPS 9              // groups on one mod page (the user's choice)
 typedef struct { uint8_t t[24]; uint8_t n; } Row;          // up to MAX_ROW_LEN; hostrow up to 20
 typedef struct { int t[MAX_ROW_LEN]; uint8_t n; } LRow;   // a mod's row, by logical ID
 static LRow urows[MAX_ROWS]; static int nurows;   // rows mods asked for (arrows.toolbar)
