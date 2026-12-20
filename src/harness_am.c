@@ -13,9 +13,10 @@
 typedef void (*map_new_fn)(void *sret);
 
 static void *M;
-static void put(int x, int y, int type, int rot) {
-    g_set_type(M, x, y, type, 0, 0x200000000ull, 0);
+static void put(int x, int y, int type, int rot) {   // type may be a logical ID above 63
+    g_set_type(M, x, y, L_host(type), 0, 0x200000000ull, 0);
     g_set_rot(M, x, y, rot, 0);
+    if (type >= AM_NTYPES) g_set_extra(M, x, y, L_var(type) << 8, 0);
 }
 static void step(void) {
     struct { size_t cap; void *ptr; size_t len; } stats = { 0, (void *)4, 0 };
@@ -26,7 +27,7 @@ static void show(int t, const int (*c)[2], int n) {
     for (int i = 0; i < n; i++) {
         uint8_t *r = rec_at(M, c[i][0], c[i][1]);
         if (!r || !r[R_TYPE]) { printf(" | (%d,%d) --            ", c[i][0], c[i][1]); continue; }
-        printf(" | (%d,%d) t%-2d r%d s%d e%-3d", c[i][0], c[i][1], r[R_TYPE], r[R_ROT] & 3, r[R_SIGNAL], *(uint16_t *)(r + R_EXTRA));
+        printf(" | (%d,%d) t%-2d r%d s%d e%-3d", c[i][0], c[i][1], rec_logical(r), r[R_ROT] & 3, r[R_SIGNAL], rec_extra(r));
     }
     printf("\n");
 }

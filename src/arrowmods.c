@@ -2019,6 +2019,14 @@ static void finish_rows(void) {
     hostrow.n = 0;
     for (int h = AM_FIRST_MOD; h < AM_NTYPES; h++) if (host_live[h]) hostrow.t[hostrow.n++] = (uint8_t)h;
     if (skipped) logf_("%d toolbar slot(s) left out: those variant types have no picture slot (see above)\n", skipped);
+#if !defined(_WIN32) && !defined(AM_HARNESS)
+    // Native Linux has no page keys yet, so the mod groups go on the normal toolbar instead (as many
+    // as fit); without this those types could not be placed at all.
+    int left = 0;
+    for (int i = 0; i < nmgroups; i++) { if (nrows < MAX_ROWS) rows[nrows++] = mgroups[i].r; else left += mgroups[i].r.n; }
+    if (left) logf_("toolbar: no room for %d mod type(s) (native Linux has no mod pages yet)\n", left);
+    nmgroups = 0; npages = 0;
+#endif
     if (npages) logf_("toolbar: %d mod type(s) in %d group(s) on %d mod page(s) after the normal toolbar (] / [ next / previous page, Shift: next / previous mod; Windows build)\n", nmodlist, nmgroups, npages);
 }
 
@@ -2068,7 +2076,9 @@ static int install(void) {
     orig_tex = (tex_fn)hook(F_TEX, (void *)hk_tex, "texture loader");
     orig_desc = (desc_fn)hook(F_DESC, (void *)hk_desc, "arrow descriptions");
     orig_single = (single_fn)hook(F_SINGLE, (void *)hk_single, "pick arrow");
+#ifdef _WIN32   // only the mod pages need it
     orig_layout = (layout_fn)hook(F_LAYOUT, (void *)hk_layout, "toolbar layout");
+#endif
 
     // Variant types (see "variant types"): caves in the 4 sprite sites, alias bytes, atlas growth.
     int cok = caves_match(), want = 0;

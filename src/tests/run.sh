@@ -9,6 +9,7 @@
 #             output was made by the old built-in C green code: the mod must match it exactly.
 #   api2      API 2 test mods (tests/mods) + greenarrows: new types, claims, late phase, JS, Python,
 #             C++ plugin, names, priority
+#   api2_var  the api2 suite with IDs 44..63 reserved: Lua, JS, Python and C++ variant types
 #   t50       types 44/50/63: place, tick, save, load (Linux only)
 #   many      tests/many (2.4): more than 20 mod types in one shared pool (variant types): IDs,
 #             arrowmods.ids, names, sprite bytes, atlas, toolbar pages, picking, behaviour per
@@ -56,6 +57,10 @@ lin "$WORK/green" AM_EXTRA=1         | clean > "$WORK/extra.txt"; check extra "$
 lin "$WORK/api2"  AM_EXTRA=1 AM_API2=1 | clean > "$WORK/api2.txt"; check api2 "$WORK/api2.txt"
 grep -E "pusher|watch|twin|late ran|on_tick reached|relay id|relay hit|pulse id|priority|f_pymod|glow ids|\[py\]" "$WORK/api2/arrowmods.log" | clean > "$WORK/api2_log.txt"
 check api2_log "$WORK/api2_log.txt"
+# the same mods with all 20 original IDs already taken, so every type is a variant (ID 64 and up)
+mkdir -p "$WORK/var"; cp -r "$WORK/api2/mods" "$WORK/var/"; cp "$WORK/api2/arrowmods-trust.txt" "$WORK/var/"
+for i in $(seq 44 63); do echo "old:gone$i = $i"; done > "$WORK/var/arrowmods.ids"
+lin "$WORK/var"   AM_EXTRA=1 AM_API2=1 | clean > "$WORK/api2_var.txt"; check api2_var "$WORK/api2_var.txt"
 mkdir -p "$WORK/t50"
 lin "$WORK/t50"  AM_EXTRA=1 AM_T50=1 | clean | grep -v "load_preview out" > "$WORK/t50.txt"; check t50 "$WORK/t50.txt"
 # many: variant types (the pre-seeded arrowmods.ids keeps an old ID reserved)

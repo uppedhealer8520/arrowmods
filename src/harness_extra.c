@@ -99,7 +99,7 @@ static void api2(void) {
     // names and hover text, through the game's own lookup (hooked)
     {
         static const char *keys[] = { "name", "activates", "activation", "always" };
-        int types[] = { T_NORMAL, relay, pusher, 60 };
+        int types[] = { T_NORMAL, L_byte(relay), L_byte(pusher), 60 };   // the game asks with toolbar bytes
         for (int k = 0; k < 4; k++) for (int f = 0; f < 4; f++) {
             uint64_t o[3] = {0};
             ((desc_fn)(base + FN[F_DESC].va))(o, 0, keys[f], strlen(keys[f]), (uint32_t)types[k]);
@@ -176,8 +176,7 @@ typedef uint64_t (*encode_fn)(const uint8_t *rec, uint32_t cell, const void *inf
 #define VA_ENCODE 0x47621a0
 #endif
 static void put_L(int x, int y, int L, int rot) {     // a logical type: host cell + variant in extra
-    put(x, y, L_host(L), rot);
-    if (L_var(L)) g_set_extra(M, x, y, L_var(L) << 8, 0);
+    put(x, y, L, rot);
 }
 static void show_L(int t, const int (*c)[2], int n) {
     printf("t%-3d", t);

@@ -1,6 +1,6 @@
 # arrowmods: developer notes
 
-**arrowmods 2.4** (2026-12-19, prototype on branch more-types: up to 5120 mod arrow types through variants; 2.3: glow = any signal colour 0..255; 2.2: script mods sandboxed, native plugins need arrowmods-trust.txt). Contract: API.md. Mod author guide: src/mods/README.md.
+**arrowmods 2.4** (2026-12-19, up to 5120 mod arrow types through variants, toolbar mod pages; see CHANGELOG.md. 2.3: glow = any signal colour 0..255; 2.2: script mods sandboxed, native plugins need arrowmods-trust.txt). Contract: API.md. Mod author guide: src/mods/README.md.
 C++ kit: sdk/cpp. Python example: sdk/python.
 Tests: `cd src && tests/run.sh` (add `--win` for the Windows build under Wine, `--update` to
 re-record expected output after checking the diff).
@@ -72,7 +72,7 @@ only works on a machine set up that way.
   restore_snapshot, Controls::handle_paste_result, arrow_catalog::categories,
   LevelPrediction::step.
 
-## Variant types (2.4, prototype)
+## Variant types (2.4)
 
 Hard limit is 63 real IDs (widening the 6-bit field means rewriting cell packing everywhere).
 So 44..63 are hosts: the extra high byte = variant (256 per host), low byte = the mod's state.
@@ -102,7 +102,8 @@ shared pool in arrowmods.ids. Mods only ever see logical IDs and the low byte of
   set_player_rights (map opened) frees the kept list and starts on page 1 again. Controls'
   list always has every group, so picking, placing and pasting don't depend on the page.
   Keys, Windows build only (GetAsyncKeyState while the game window has focus): `]` / `[` next /
-  previous page (wrapping), Shift+`]` / Shift+`[` next / previous mod. Linux native: page 1 only.
+  previous page (wrapping), Shift+`]` / Shift+`[` next / previous mod. Linux native has no page keys:
+  the mod groups are added to the normal toolbar (at most 12 rows in all, as far as they fit).
 - Harness suite `many` (tests/many): IDs, arrowmods.ids, names, encoded sprite bytes, atlas,
   pages, picking, behaviour per variant; `many_save` (Linux): save and load keep the variant.
 - Not checked by the harness, seen in the Windows build under Proton (2026-12-19): page flips

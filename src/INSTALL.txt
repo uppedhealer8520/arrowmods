@@ -1,4 +1,4 @@
-arrowmods 2.3 - mod loader for Logic Arrows (Lua, JavaScript and Python mods; native plugins opt-in)
+arrowmods 2.4 - mod loader for Logic Arrows (Lua, JavaScript and Python mods; native plugins opt-in)
 
 WINDOWS
   1. In Steam: right-click Logic Arrows > Manage > Browse local files.
@@ -26,12 +26,18 @@ TROUBLESHOOTING
   Detailed log: create a file arrowmods.debug next to the DLL containing the digit 2. The log then
   records every green/mod arrow action with its tick number, which helps pin down timing bugs.
 
+MOD ARROWS IN THE TOOLBAR
+  Windows / Proton: press ] to switch the toolbar to mod arrows, ] and [ to change page, Shift with
+  either to jump between mods. Pick a row with F1-F9 and an arrow with 1-5, or click it.
+  Native Linux: mod arrows are added to the normal toolbar (no page keys yet).
+  Keep arrowmods.ids: maps that use mod arrows need it.
+
 SECURITY
   Mods run sandboxed: Lua gets no file or OS access, Python's os/io/import are removed, and
   sprites must stay inside the mod's own folder. Native plugins (plugin.dll / plugin.so) run with
   full privileges, so they only load if the mod's name is listed in arrowmods-trust.txt next to
   the mods folder. Only trust plugins you have read or built yourself.
-  Only 2.3 is supported; earlier releases lack these protections.
+  Releases before 2.3 lack these protections; do not use them.
 
 WRITING MODS
   See mods/README.md. Full example: mods/greenarrows/main.lua.

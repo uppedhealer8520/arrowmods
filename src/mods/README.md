@@ -168,7 +168,8 @@ new types arrowmods sends while the arrow is powered. Either way the timing is a
 - Every type defined with `toolbar = true` that no row holds goes on the mod pages. In the
   Windows build press `]` to switch the whole toolbar to them: each mod gets its own groups of 5,
   9 groups a page. `]` / `[` go to the next / previous page (after the last comes the normal
-  toolbar again), Shift+`]` / Shift+`[` jump to the next / previous mod.
+  toolbar again), Shift+`]` / Shift+`[` jump to the next / previous mod. The native Linux build has
+  no page keys yet: the groups are added to the normal toolbar instead, as many as fit in 12 rows.
 
 ## Python
 

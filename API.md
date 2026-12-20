@@ -43,7 +43,8 @@ and can be changed.
   `]` switches the whole toolbar to pages with only the mods' other types (`toolbar = true`):
   groups of 5 like the game's, a new group for each mod, 9 groups a page. `]` / `[` move
   through the pages and back round to page 1; Shift+`]` / Shift+`[` jump to the next /
-  previous mod. Windows build only. Picking, placing and pasting work the same on every page.
+  previous mod. Picking, placing and pasting work the same on every page. Pages are in the Windows
+  build only: native Linux adds the mod groups to the normal toolbar, as many as fit in 12 rows.
 - `arrows.type("othermod:key")` looks up another mod's ID (nil if not loaded). Mods load in
   alphabetical order, so look up at tick time or name your mod to load later.
 

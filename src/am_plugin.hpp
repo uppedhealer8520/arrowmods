@@ -66,7 +66,7 @@ namespace detail {
 }
 
 struct Type {
-    std::string key;            // new type (ID 44..63 from arrowmods.ids), or
+    std::string key;            // new type (ID 44 and up, from arrowmods.ids), or
     int type = 0;               // 1..43 to take over a game type
     std::string name, desc, sprite;
     bool glow = true, toolbar = true;

@@ -1,0 +1,79 @@
+ids: relay 64 pusher 65 watch 66 pulse 67 twin 68
+text type 1 name: Arrow
+text type 1 activates: On any incoming signal.
+text type 1 activation: Sends a signal forwards.
+text type 1 always: (none)
+text type 65 name: Relay
+text type 65 activates: (none)
+text type 65 activation: Sends forward, like a normal arrow.
+text type 65 always: (none)
+text type 66 name: Pusher
+text type 66 activates: (none)
+text type 66 activation: (none)
+text type 66 always: (none)
+text type 60 name: Mod arrow (mod not loaded)
+text type 60 activates: (none)
+text type 60 activation: Type 60, from old:gone60. Install that mod to use it.
+text type 60 always: (none)
+== S1 relay (new type 44+, send rule only), then a normal-arrow control row
+t0   | (0,0) t1  r1 s0 e0   | (1,0) t64 r1 s0 e0   | (2,0) t1  r1 s0 e0  
+t0   | (0,2) t1  r1 s0 e0   | (1,2) t1  r1 s0 e0   | (2,2) t1  r1 s0 e0  
+t1   | (0,0) t1  r1 s1 e0   | (1,0) t64 r1 s0 e0   | (2,0) t1  r1 s0 e0  
+t1   | (0,2) t1  r1 s1 e0   | (1,2) t1  r1 s0 e0   | (2,2) t1  r1 s0 e0  
+t2   | (0,0) t1  r1 s0 e0   | (1,0) t64 r1 s4 e0   | (2,0) t1  r1 s0 e0  
+t2   | (0,2) t1  r1 s0 e0   | (1,2) t1  r1 s1 e0   | (2,2) t1  r1 s0 e0  
+t3   | (0,0) t1  r1 s0 e0   | (1,0) t64 r1 s0 e0   | (2,0) t1  r1 s1 e0  
+t3   | (0,2) t1  r1 s0 e0   | (1,2) t1  r1 s0 e0   | (2,2) t1  r1 s1 e0  
+t4   | (0,0) t1  r1 s0 e0   | (1,0) t64 r1 s0 e0   | (2,0) t1  r1 s0 e0  
+t4   | (0,2) t1  r1 s0 e0   | (1,2) t1  r1 s0 e0   | (2,2) t1  r1 s0 e0  
+== S2 two pushers, same target cell (2,10)
+t0   | (0,10) t65 r1 s0 e0   | (1,10) t1  r0 s0 e0   | (2,10) --             | (3,10) t1  r2 s0 e0   | (4,10) t65 r3 s0 e0  
+t1   | (0,10) t65 r1 s0 e0   | (1,10) t1  r0 s0 e0   | (2,10) --             | (3,10) t1  r2 s0 e0   | (4,10) t65 r3 s0 e0  
+t2   | (0,10) t65 r1 s4 e0   | (1,10) --             | (2,10) t1  r0 s0 e0   | (3,10) t1  r2 s0 e0   | (4,10) t65 r3 s4 e0  
+t3   | (0,10) t65 r1 s0 e0   | (1,10) --             | (2,10) t1  r0 s0 e0   | (3,10) t1  r2 s0 e0   | (4,10) t65 r3 s0 e0  
+== S3 pusher moves a spent one-tick block
+t0   | (0,30) t65 r1 s0 e0   | (1,30) --             | (2,30) t9  r1 s2 e0  
+t1   | (0,30) t65 r1 s0 e0   | (1,30) --             | (2,30) t9  r1 s2 e0  
+t2   | (0,30) t65 r1 s4 e0   | (1,30) --             | (2,30) t9  r1 s2 e0  
+t3   | (0,30) t65 r1 s0 e0   | (1,30) --             | (2,30) t9  r1 s2 e0  
+== S4 late: watcher at (10,40) sees the arrow pushed to (9,40), (11,40) lights next tick
+t0   | (7,40) t65 r1 s0 e0   | (8,40) t1  r2 s0 e0   | (9,40) --             | (10,40) t66 r1 s0 e0   | (11,40) t1  r0 s0 e0  
+t1   | (7,40) t65 r1 s0 e0   | (8,40) t1  r2 s0 e0   | (9,40) --             | (10,40) t66 r1 s0 e0   | (11,40) t1  r0 s0 e0  
+t2   | (7,40) t65 r1 s4 e0   | (8,40) --             | (9,40) t1  r2 s0 e0   | (10,40) t66 r1 s0 e0   | (11,40) t1  r0 s0 e0  
+t3   | (7,40) t65 r1 s0 e0   | (8,40) --             | (9,40) t1  r2 s0 e0   | (10,40) t66 r1 s0 e0   | (11,40) t1  r0 s1 e0  
+t4   | (7,40) t65 r1 s0 e0   | (8,40) --             | (9,40) t1  r2 s0 e0   | (10,40) t66 r1 s0 e0   | (11,40) t1  r0 s0 e0  
+== S5 JS pulse counter fed 3 ticks
+== 
+t0   | (0,50) t1  r1 s0 e0   | (1,50) t67 r1 s0 e0  
+t1   | (0,50) t1  r1 s1 e0   | (1,50) t67 r1 s0 e0  
+t2   | (0,50) t1  r1 s1 e0   | (1,50) t67 r1 s4 e1  
+t3   | (0,50) t1  r1 s1 e0   | (1,50) t67 r1 s4 e2  
+t4   | (0,50) t1  r1 s0 e0   | (1,50) t67 r1 s4 e3  
+t5   | (0,50) t1  r1 s0 e0   | (1,50) t67 r1 s0 e3  
+== S6 native twin
+t0   | (1,61) t1  r0 s0 e0   | (1,60) t68 r1 s0 e0   | (2,60) t1  r1 s0 e0   | (0,60) t1  r3 s0 e0   | (1,59) --            
+t1   | (1,61) t1  r0 s1 e0   | (1,60) t68 r1 s0 e0   | (2,60) t1  r1 s0 e0   | (0,60) t1  r3 s0 e0   | (1,59) --            
+t2   | (1,61) t1  r1 s0 e0   | (1,60) t68 r1 s4 e0   | (2,60) t1  r1 s0 e0   | (0,60) t1  r3 s0 e0   | (1,59) --            
+t3   | (1,61) t1  r1 s0 e0   | (1,60) t68 r1 s0 e0   | (2,60) t1  r1 s1 e0   | (0,60) t1  r3 s1 e0   | (1,59) --            
+t4   | (1,61) t1  r1 s0 e0   | (1,60) t68 r1 s0 e0   | (2,60) t1  r1 s0 e0   | (0,60) t1  r3 s0 e0   | (1,59) --            
+== S7 twin (up, turns (21,60)) and built-in rotator (left, turns (21,60)) in the same tick
+t0   | (20,60) t68 r0 s0 e0   | (21,60) t1  r0 s0 e0   | (22,60) t38 r3 s0 e0   | (23,60) t1  r3 s0 e0  
+t1   | (20,60) t68 r0 s0 e0   | (21,60) t1  r0 s0 e0   | (22,60) t38 r3 s0 e0   | (23,60) t1  r3 s0 e0  
+t2   | (20,60) t68 r0 s4 e0   | (21,60) t1  r1 s0 e0   | (22,60) t38 r3 s4 e0   | (23,60) t1  r3 s0 e0  
+t3   | (20,60) t68 r0 s0 e0   | (21,60) t1  r1 s0 e0   | (22,60) t38 r3 s0 e0   | (23,60) t1  r3 s0 e0  
+t4   | (20,60) t68 r0 s4 e0   | (21,60) t1  r2 s0 e0   | (22,60) t38 r3 s0 e0   | (23,60) t1  r3 s0 e0  
+== S8 projectile hits a relay
+t0   | (2,70) --             | (3,70) --             | (4,70) t64 r1 s0 e0   | (5,70) t1  r1 s0 e0  
+t1   | (2,70) --             | (3,70) --             | (4,70) t64 r1 s0 e0   | (5,70) t1  r1 s0 e0  
+t2   | (2,70) --             | (3,70) --             | (4,70) t64 r1 s0 e0   | (5,70) t1  r1 s0 e0  
+t3   | (2,70) t31 r1 s0 e0   | (3,70) --             | (4,70) t64 r1 s0 e0   | (5,70) t1  r1 s0 e0  
+t4   | (2,70) --             | (3,70) t31 r1 s0 e0   | (4,70) t64 r1 s0 e0   | (5,70) t1  r1 s0 e0  
+t5   | (2,70) --             | (3,70) --             | (4,70) t64 r1 s4 e0   | (5,70) t1  r1 s0 e0  
+t6   | (2,70) --             | (3,70) --             | (4,70) t64 r1 s0 e0   | (5,70) t1  r1 s1 e0  
+t7   | (2,70) --             | (3,70) --             | (4,70) t64 r1 s0 e0   | (5,70) t1  r1 s0 e0  
+== S9 glow colours: violet 7, green 4, dark 0 (signal of the three arrows)
+t0   | (1,80) t70 r1 s0 e0   | (1,82) t71 r1 s0 e0   | (1,84) t72 r1 s0 e0  
+t1   | (1,80) t70 r1 s0 e0   | (1,82) t71 r1 s0 e0   | (1,84) t72 r1 s0 e0  
+t2   | (1,80) t70 r1 s7 e0   | (1,82) t71 r1 s4 e0   | (1,84) t72 r1 s0 e0  
+t3   | (1,80) t70 r1 s0 e0   | (1,82) t71 r1 s0 e0   | (1,84) t72 r1 s0 e0  
+t4   | (1,80) t70 r1 s0 e0   | (1,82) t71 r1 s0 e0   | (1,84) t72 r1 s0 e0  
