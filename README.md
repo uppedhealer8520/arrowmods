@@ -93,6 +93,11 @@ shared pool in arrowmods.ids. Mods only ever see logical IDs and the low byte of
   (game groups + mods' arrows.toolbar rows). Mod pages hold only the other mod types: groups
   of 5, a new group for each mod, 9 groups a page. A flip swaps GameToolbarUi's whole group list
   (+0x1e8) and calls refresh_layout; page 1's own list is kept aside and put back unchanged.
+  A map with a saved toolbar layout ("Configure toolbar", `toolbar_layout` in the map file) makes
+  refresh_layout lay the groups over that layout (+0x230 / +0x210 set): on a mod page that gave
+  empty rows and rows up to F18. refresh_layout is hooked: on a mod page it runs with the
+  layout hidden (default layout, groups in order), then the fields are put back; page 1 still
+  uses the saved layout. The game's F-keys (F1..F9 only) and digits pick from the rows shown.
   A flip is skipped if the list isn't the one arrowmods last saw (toolbar freed or rebuilt);
   set_player_rights (map opened) frees the kept list and starts on page 1 again. Controls'
   list always has every group, so picking, placing and pasting don't depend on the page.

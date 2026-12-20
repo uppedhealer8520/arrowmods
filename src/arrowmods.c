@@ -510,6 +510,11 @@ HIDDEN void note_qpick(void *ctl, unsigned type) { (void)type; ui_controls = ctl
 static void poll_page_keys(void);
 HIDDEN void note_controls(void *ctl) {
     ui_controls = ctl;
+    if (debug >= 2 && ui_toolbar) {
+        static uint64_t last = (uint64_t)-1;
+        uint64_t sel = *(uint64_t *)((uint8_t *)ui_toolbar + 0x250);
+        if (sel != last) { logf_("toolbar row selected: %llu (page %d)\n", (unsigned long long)sel, page + 1); last = sel; }
+    }
     poll_page_keys();
     add_rows_to(ctl_groups(ctl), 1);
 }
@@ -1424,6 +1429,27 @@ static void *hk_single(void *sel, uint64_t packed, void *a, void *b, void *c, vo
 // ---- toolbar pages: page 0 the normal toolbar, pages 1..npages the mod types
 typedef void (*layout_fn)(void *);
 HIDDEN int am_no_layout;           // harness: a fake toolbar, don't ask it to redraw
+static layout_fn orig_layout;
+// refresh_layout lays the group list out by the map's saved toolbar configuration when there is
+// one (+0x230 != -1 or +0x210 != 0: "Configure toolbar"). That configuration is for page 1: laid
+// over a mod page it gives empty rows and rows past F9. So on a mod page it runs as if there
+// were none (the default layout: the groups in order), and the configuration is put back after.
+#define UI_CFG_A 0x230
+#define UI_CFG_B 0x210
+static void hk_layout(void *ui) {
+    if (page == 0 || ui != ui_toolbar) { orig_layout(ui); return; }
+    uint64_t *a = (uint64_t *)((uint8_t *)ui + UI_CFG_A), *b = (uint64_t *)((uint8_t *)ui + UI_CFG_B);
+    uint64_t sa = *a, sb = *b;
+    *a = (uint64_t)-1; *b = 0;
+    orig_layout(ui);
+    *a = sa; *b = sb;
+    if (debug >= 2) {
+        VecVecU8 *d = (VecVecU8 *)((uint8_t *)ui + 0x1d0);
+        logf_("layout page %d: %zu rows, selected %llu:", page + 1, d->len, (unsigned long long)*(uint64_t *)((uint8_t *)ui + 0x250));
+        for (size_t i = 0; i < d->len && i < 20; i++) { logf_(" ["); for (size_t j = 0; j < d->ptr[i].len; j++) logf_("%s%u", j ? "," : "", d->ptr[i].ptr[j]); logf_("]"); }
+        logf_("\n");
+    }
+}
 static void page_groups(int p, VecVecU8 *v) {
     *v = (VecVecU8){ 0, NULL, 0 };
     for (int g = 0; g < nmgroups; g++) if (mgroups[g].page == p) add_row(v, mgroups[g].r.t, mgroups[g].r.n);
@@ -1443,7 +1469,8 @@ HIDDEN int am_page_set(int p) {
         if (page == 0) { ui_saved = *g; ui_saved_ok = 1; } else free_groups(g);
         if (p == 0) { *g = ui_saved; ui_saved_ok = 0; } else page_groups(p, g);
         ui_list = g->ptr;
-        if (!am_no_layout && code_ok(F_LAYOUT)) ((layout_fn)(base + FN[F_LAYOUT].va))(ui);
+        page = p;                                   // before the layout: hk_layout looks at it
+        if (!am_no_layout && orig_layout) hk_layout(ui);
     }
     page = p;
     if (debug) logf_("toolbar page %d of %d%s\n", p + 1, npages + 1, ui ? "" : " (toolbar not seen yet)");
@@ -2041,6 +2068,7 @@ static int install(void) {
     orig_tex = (tex_fn)hook(F_TEX, (void *)hk_tex, "texture loader");
     orig_desc = (desc_fn)hook(F_DESC, (void *)hk_desc, "arrow descriptions");
     orig_single = (single_fn)hook(F_SINGLE, (void *)hk_single, "pick arrow");
+    orig_layout = (layout_fn)hook(F_LAYOUT, (void *)hk_layout, "toolbar layout");
 
     // Variant types (see "variant types"): caves in the 4 sprite sites, alias bytes, atlas growth.
     int cok = caves_match(), want = 0;

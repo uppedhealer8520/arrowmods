@@ -44,6 +44,10 @@ Shift+[ -> page 1
 new rights on a mod page -> page 1: toolbar: [1,2]
 and back: [1,2]
 flip after the list changed: 0 (page 1)
+layout on page 2: configuration hidden
+layout on page 3: configuration hidden
+layout on page 1: configuration used
+after the flips the configuration is unchanged
 == variants of one pool: t1 (forward), t20 (right), t21 (forward)
 t0   | (1,0) L44 s0 e0 | (2,0) L1 s0 e0 | (1,1) L1 s0 e0 | (1,4) L64 s0 e0 | (2,4) L1 s0 e0 | (1,5) L1 s0 e0 | (1,8) L65 s0 e0 | (2,8) L1 s0 e0 | (1,9) L1 s0 e0
 t1   | (1,0) L44 s0 e0 | (2,0) L1 s0 e0 | (1,1) L1 s0 e0 | (1,4) L64 s0 e0 | (2,4) L1 s0 e0 | (1,5) L1 s0 e0 | (1,8) L65 s0 e0 | (2,8) L1 s0 e0 | (1,9) L1 s0 e0

@@ -188,6 +188,11 @@ static void show_L(int t, const int (*c)[2], int n) {
     }
     printf("\n");
 }
+static uint8_t *fake_ui;
+static void fake_layout(void *ui) {               // stands in for refresh_layout: what does it see?
+    printf("layout on page %d: configuration %s\n", page + 1,
+           *(uint64_t *)((uint8_t *)ui + UI_CFG_A) == (uint64_t)-1 && *(uint64_t *)((uint8_t *)ui + UI_CFG_B) == 0 ? "hidden" : "used");
+}
 static void many(void) {
     {   // the game's own default toolbar (through the hook, so the mods' rows come after it)
         VecVecU8 d = {0};
@@ -298,6 +303,16 @@ static void many(void) {
         VecVecU8 keep = *uv; uv->ptr = (VecU8 *)obj;      // the toolbar's list replaced by the game
         printf("flip after the list changed: %d (page %d)\n", am_page_set(1), page + 1);
         *uv = keep;
+        // a map with a saved toolbar layout ("Configure toolbar"): mod pages are laid out without it
+        {
+            uint64_t *cfa = (uint64_t *)(ui + UI_CFG_A), *cfb = (uint64_t *)(ui + UI_CFG_B);
+            *cfa = 9; *cfb = 3;                             // "a configuration is present"
+            layout_fn keep_layout = orig_layout; orig_layout = fake_layout; fake_ui = ui;
+            am_no_layout = 0;
+            am_page_set(0); am_page_set(1); am_page_set(2); am_page_set(0);
+            printf("after the flips the configuration is %s\n", *cfa == 9 && *cfb == 3 ? "unchanged" : "CHANGED");
+            orig_layout = keep_layout; *cfa = 0; *cfb = 0;
+        }
         am_no_layout = 0; ui_toolbar = saved_ui; ui_controls = saved_ctl;
     }
     // behaviour per variant: same host 44, three variants with different rules; fed from the left
