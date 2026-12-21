@@ -1,5 +1,20 @@
 # Changelog
 
+## 2.5 (2026-12-20)
+
+- Nine new glow colours (white, cyan, pink, lime, maroon, navy, purple, brown, grey), 15 in all:
+  `arrows.colour("cyan")`.
+- The lamp menu has all 15 colours, and the lamp's centre dot shows them.
+- White lamps light up (and bloom in Bright mode). A detector now sees a lit white lamp, as it
+  already saw coloured ones.
+- `only_one` is bundled: a gate that is on when exactly one input is on.
+- Signal colours 7 and above used to show as purple; they are now the colours above (15 and
+  above is grey). Without arrowmods, lamps painted with a new colour show magenta.
+- Mods can read `a.inputs`, the number of signals coming into an arrow this tick.
+- Tooltips follow the game's layout: new `when` field ("Activates:"), `desc` is "On activation:".
+- The Sender and Receiver arrows have tooltips.
+- Fixed: mod arrows (and taken-over arrows with a `desc`) showed no tooltip in the toolbar.
+
 ## 2.4 (2026-12-19)
 
 ### New

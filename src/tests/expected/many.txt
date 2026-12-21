@@ -20,11 +20,11 @@ text byte 65 activation: Bulk test type 20.
 text byte 67 name: Bulk 22
 text byte 67 activation: Bulk test type 22.
 text byte 93 name: JS Third
-text byte 93 activation: (none)
+text byte 93 activation: Sends a signal forwards.
 text byte 94 name: Mod arrow (mod not loaded)
-text byte 94 activation: A mod arrow type whose mod is not installed.
+text byte 94 activation: (none)
 text byte 64 name: Mod arrow (mod not loaded)
-text byte 64 activation: A mod arrow type whose mod is not installed.
+text byte 64 activation: (none)
 encoded sprite byte: L1->1 L44->44 L63->63 L64->65 L67->68 L90->91 L92->93 undefined->64
 picked: byte 1 -> type 1 extra 0 rot 1; byte 44 -> type 44 extra 0 rot 1; byte 65 -> type 44 extra 0x100 rot 1; byte 67 -> type 46 extra 0x100 rot 1; byte 93 -> type 52 extra 0x200 rot 1;
 atlas 2048x4096: 44:red 45:grey 64:grey 65:grey 67:blue 91:gold 93:grey 94:empty

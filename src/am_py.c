@@ -102,6 +102,7 @@ static bool f_define(int argc, py_Ref argv) {
     GET("key", v);   if (v && py_isstr(v)) def.key = py_tostr(v);
     GET("name", v);  if (v && py_isstr(v)) def.name = py_tostr(v);
     GET("desc", v);  if (v && py_isstr(v)) def.desc = py_tostr(v);
+    GET("when", v);  if (v && py_isstr(v)) def.when = py_tostr(v);
     GET("glow", v);  if (v && !py_isnone(v)) def.glow = (py_isint(v) && !py_isbool(v)) ? (int)py_toint(v) : truthy(v) ? AM_GLOW_GREEN : 0;
     GET("toolbar", v); if (v && !py_isnone(v)) def.toolbar = truthy(v);
     GET("sprite", sprite); GET("rules", rules); GET("tick", tick); GET("late", late);
@@ -147,6 +148,15 @@ static bool f_sprite(int argc, py_Ref argv) {
     char path[4096], err[256]; resolve(path, sizeof path, py_tostr(py_arg(1)));
     if (!am_sprite(type, path, err, sizeof err)) return RuntimeError("arrows.sprite: %s", err);
     py_newnone(py_retval());
+    return true;
+}
+static bool f_colour(int argc, py_Ref argv) {
+    PY_CHECK_ARGC(1);
+    if (!py_checkstr(py_arg(0))) return false;
+    char err[256];
+    int n = am_colour(py_tostr(py_arg(0)), err, sizeof err);
+    if (!n) return RuntimeError("arrows.colour: %s", err);
+    py_newint(py_retval(), n);
     return true;
 }
 static bool f_on_tick(int argc, py_Ref argv) {
@@ -332,7 +342,7 @@ static void init_vm(void) {
     py_GlobalRef m = py_newmodule("arrows");
     py_bindfunc(m, "_define", f_define); py_bindfunc(m, "_rules", f_rules); py_bindfunc(m, "_toolbar", f_toolbar);
     py_bindfunc(m, "_get", f_get); py_bindfunc(m, "_type", f_type); py_bindfunc(m, "_log", f_log);
-    py_bindfunc(m, "sprite", f_sprite); py_bindfunc(m, "on_tick", f_on_tick); py_bindfunc(m, "on_late", f_on_late);
+    py_bindfunc(m, "sprite", f_sprite); py_bindfunc(m, "colour", f_colour); py_bindfunc(m, "on_tick", f_on_tick); py_bindfunc(m, "on_late", f_on_late);
     py_bindfunc(m, "set", f_set); py_bindfunc(m, "remove", f_remove); py_bindfunc(m, "move", f_move);
     py_bindfunc(m, "swap", f_swap); py_bindfunc(m, "rotate", f_rotate); py_bindfunc(m, "flip", f_flip);
     py_bindfunc(m, "extra", f_extra); py_bindfunc(m, "signal", f_signal); py_bindfunc(m, "send", f_send);
@@ -398,7 +408,7 @@ AM_HIDDEN void am_py_tick(int ref, const AmArrow *a) {
     if (!f || !o) return;
     py_assign(py_r0(), o);
     SETI(py_r0(), "x", a->x); SETI(py_r0(), "y", a->y); SETI(py_r0(), "type", a->type); SETI(py_r0(), "rot", a->rot);
-    SETI(py_r0(), "extra", a->extra); SETI(py_r0(), "signal", a->signal); SETI(py_r0(), "tick", a->tick);
+    SETI(py_r0(), "extra", a->extra); SETI(py_r0(), "signal", a->signal); SETI(py_r0(), "tick", a->tick); SETI(py_r0(), "inputs", a->inputs);
     py_newbool(py_r1(), a->flip ? true : false); py_setdict(py_r0(), py_name("flip"), py_r1());
     py_newbool(py_r1(), a->powered ? true : false); py_setdict(py_r0(), py_name("powered"), py_r1());
     py_newbool(py_r1(), a->hit ? true : false); py_setdict(py_r0(), py_name("hit"), py_r1());

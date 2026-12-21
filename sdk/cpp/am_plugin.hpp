@@ -66,11 +66,13 @@ namespace detail {
 }
 
 struct Type {
-    std::string key;            // new type (ID 44..63 from arrowmods.ids), or
+    std::string key;            // new type (ID 44 and up, from arrowmods.ids), or
     int type = 0;               // 1..43 to take over a game type
     std::string name, desc, sprite;
     bool glow = true, toolbar = true;
+    int glowColour = 0;         // 1..255 = glow in this signal colour instead of green (0 = green)
     ArrowFn tick, late;
+    std::string when;           // tooltip "Activates:" line; desc is "On activation:"
 };
 
 // Load time (inside the init function)
@@ -82,7 +84,8 @@ inline int define(const Type &t) {
     d.key = t.key.empty() ? nullptr : t.key.c_str();
     d.name = t.name.c_str();
     d.desc = t.desc.empty() ? nullptr : t.desc.c_str();
-    d.glow = t.glow; d.toolbar = t.toolbar;
+    d.when = t.when.empty() ? nullptr : t.when.c_str();
+    d.glow = t.glow; d.glow_colour = t.glowColour; d.toolbar = t.toolbar;
     d.sprite = t.sprite.empty() ? nullptr : t.sprite.c_str();
     d.tick = t.tick ? detail::call_tick_of : nullptr;
     d.late = t.late ? detail::call_late_of : nullptr;
@@ -99,6 +102,8 @@ inline bool sprite(int type, const std::string &png) { return host()->sprite(typ
 inline bool toolbar(const std::vector<int> &types) { return host()->toolbar(types.data(), (int)types.size()); }
 inline bool on_tick(TickFn f) { return host()->on_tick(detail::call_tick, &detail::tick_fns().emplace_back(std::move(f))); }
 inline bool on_late(TickFn f) { return host()->on_late(detail::call_tick, &detail::tick_fns().emplace_back(std::move(f))); }
+// The signal colour for a name such as "cyan" (use it as glowColour, or with signal()), or 0.
+inline int colour(const std::string &name) { return host()->colour(name.c_str()); }
 inline int type_of(const std::string &mod_colon_key) { return host()->type_of(mod_colon_key.c_str()); }
 
 // Inside callbacks

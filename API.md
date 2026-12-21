@@ -86,7 +86,7 @@ Load time (top level of the mod only):
 
 | Call | What it does |
 | --- | --- |
-| `define{ key, type, name, desc, sprite, rules, glow, toolbar, tick, late }` | define or take over a type, returns its ID. `key` for a new type, `type` for 1..43 |
+| `define{ key, type, name, when, desc, sprite, rules, glow, toolbar, tick, late }` | define or take over a type, returns its ID. `key` for a new type, `type` for 1..43 |
 | `rules(id, { colour, targets })`, `rules(id, nil)` | send rules, for any type 1..5163 |
 | `sprite(id, "file.png")` | sprite, for any type 1..5163 |
 | `toolbar{ ids... }` | add a toolbar row |
@@ -109,16 +109,16 @@ During a callback (`tick`, `late`, `on_tick`, `on_late`):
 Anytime: `front(x, y, rot, d)`, `log(...)`, `arrows.API` (= 2), `arrows.types`, `arrows.GLOW`.
 
 `glow` is `true` (green, signal colour 4), `false` (none) or a number 0..255: the signal colour the arrow
-shows while powered (2.3). The game's shaders map each number to a fixed colour; arrowmods can't add new
-ones. Checked in the game (2026-12-18):
+shows while powered (2.3). Each number is a fixed colour: 1..6 are the game's own (checked in the game
+2026-12-18), 7..15 are added by arrowmods (2.5). `colour(name)` gives the number for a name. Anything above 15 shows as 15 (grey).
 
-| glow | 1 | 2 | 3 | 4 | 5 | 6 | 7 and above |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| colour | red | blue | yellow | green | orange | purple | same as 6 (purple) |
+| glow | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| name | red | blue | yellow | green | orange | magenta | white | cyan | pink | lime | maroon | navy | purple | brown | grey |
 
 Native plugins: `AmTypeDesc.glow_colour` (C++ SDK: `Type::glowColour`), 0 = use `glow`.
 
-The arrow `a` passed to `tick` / `late`: `x, y, type, rot, flip, extra, signal, powered, tick`,
+The arrow `a` passed to `tick` / `late`: `x, y, type, rot, flip, extra, signal, powered, hit, inputs, tick`,
 `a:front(d)`, `a:back(d)`. JS uses camelCase (`willReceive`, `inBounds`, `onTick`, `onLate`).
 
 ## Send rules
@@ -129,9 +129,12 @@ tick, the same timing as a normal arrow. `colour` is ignored for 44..63 **(decid
 
 ## Names and descriptions
 
-`name` and `desc` are shown in the game's hover text for types 44..63 and for taken-over types.
-Done by hooking `i18n::arrow_description_text_opt`: `name` -> the "name" field, `desc` -> the
-"activation" field (what it does). For a mod type the game's other fields are left empty.
+`name`, `when` (2.5) and `desc` make the tooltip of mod types and taken-over types, by hooking
+`i18n::arrow_description_text_opt`: `name` -> "name", `when` -> "activates" (shown as "Activates:"),
+`desc` -> "activation" (shown as "On activation:"). The game shows no tooltip without name and
+activates, so a mod type always gets both lines: `when` defaults to "On any incoming signal.", `desc`
+to a line made from the send rule. A taken-over type keeps the game's text for what the mod leaves out.
+`AmTypeDesc.when` is the last field, so older plugins are unaffected.
 An ID 44..63 whose mod isn't loaded shows "Mod arrow (mod not loaded)" and the registry key.
 
 ## C / C++ plugins
@@ -172,6 +175,20 @@ An ID 44..63 whose mod isn't loaded shows "Mod arrow (mod not loaded)" and the r
 6. Names and descriptions.
 7. Acceptance: greenarrows ported to API 2, matches the built-in code in the harness, then a
    test in the real game by the user.
+
+## Added in 2.5
+
+- **Input count.** `a.inputs` (`AmArrow.inputs`, the last field, so older plugins are unaffected):
+  the number of signals coming into a managed arrow this tick. Each arrow sending into it counts
+  once, as do each mod `send`, player input and projectile hit. `powered` is `inputs > 0`.
+
+- **Colour names.** `colour("cyan")` (`AmHost.colour`, appended at the end) returns the signal colour
+  number for a name, for `glow` or `signal`. 15 names (table under "Lua / JS API"), `gray` and `teal` (= cyan)
+  also work, case is ignored; anything else is an error. The game caps signal colours at 6, so arrowmods raises
+  the cap and rewrites the shaders' colour tables.
+- **Lamps** can be any of the 15: the lamp menu gets three more rows and the centre dot is tinted.
+- **White lamps** (colour 0) light with signal 7 when powered. Unlike before, their signal is then
+  nonzero, so detectors see them.
 
 ## Added in 2.1 (2026-12-18)
 

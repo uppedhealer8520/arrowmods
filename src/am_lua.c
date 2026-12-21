@@ -47,6 +47,7 @@ static int l_define(lua_State *s) {
     AmDef d = { 0, NULL, NULL, NULL, AM_GLOW_GREEN, 1, AM_NOCB, AM_NOCB };
     lua_getfield(s, 1, "type");    d.type = (int)luaL_optinteger(s, -1, 0); lua_pop(s, 1);
     d.key = str_field(s, 1, "key"); d.name = str_field(s, 1, "name"); d.desc = str_field(s, 1, "desc");
+    d.when = str_field(s, 1, "when");
     lua_getfield(s, 1, "glow");    if (lua_isnumber(s, -1)) d.glow = (int)lua_tointeger(s, -1);
                                    else if (!lua_isnil(s, -1)) d.glow = lua_toboolean(s, -1) ? AM_GLOW_GREEN : 0;
     lua_pop(s, 1);
@@ -105,6 +106,13 @@ static int l_sprite(lua_State *s) {
     char path[4096], err[256]; resolve(path, sizeof path, luaL_checkstring(s, 2));
     if (!am_sprite(type, path, err, sizeof err)) return luaL_error(s, "arrows.sprite: %s", err);
     return 0;
+}
+static int l_colour(lua_State *s) {
+    char err[256];
+    int n = am_colour(luaL_checkstring(s, 1), err, sizeof err);
+    if (!n) return luaL_error(s, "arrows.colour: %s", err);
+    lua_pushinteger(s, n);
+    return 1;
 }
 static int l_on_tick(lua_State *s) {
     luaL_checktype(s, 1, LUA_TFUNCTION);
@@ -198,7 +206,7 @@ static int l_log(lua_State *s) {
 }
 
 static const luaL_Reg API[] = {
-    {"define", l_define}, {"rules", l_rules}, {"toolbar", l_toolbar}, {"sprite", l_sprite}, {"on_tick", l_on_tick},
+    {"define", l_define}, {"rules", l_rules}, {"toolbar", l_toolbar}, {"sprite", l_sprite}, {"colour", l_colour}, {"on_tick", l_on_tick},
     {"on_late", l_on_late}, {"type", l_type},
     {"get", l_get}, {"set", l_set}, {"remove", l_remove}, {"move", l_move}, {"swap", l_swap}, {"rotate", l_rotate},
     {"flip", l_flip}, {"extra", l_extra}, {"signal", l_signal}, {"send", l_send}, {"will_receive", l_will_receive},
@@ -317,6 +325,7 @@ AM_HIDDEN void am_lua_tick(int ref, const AmArrow *a) {
     lua_pushinteger(L, a->signal); lua_setfield(L, -2, "signal");
     lua_pushboolean(L, a->powered);lua_setfield(L, -2, "powered");
     lua_pushboolean(L, a->hit);    lua_setfield(L, -2, "hit");
+    lua_pushinteger(L, a->inputs); lua_setfield(L, -2, "inputs");
     lua_pushinteger(L, a->tick);   lua_setfield(L, -2, "tick");
     if (lua_pcall(L, 1, 0, top + 1) != LUA_OK) report(ref, "tick");
     lua_settop(L, top);

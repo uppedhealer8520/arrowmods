@@ -44,6 +44,7 @@ typedef struct AmArrow {
     int powered;            /* a signal reaches it this tick (the game's own rules, projectiles too) */
     uint32_t tick;
     int hit;                /* a projectile hit it: it is powered this tick because of that (arrowmods 2.1+) */
+    int inputs;             /* how many signals are coming in this tick; powered is inputs > 0 (2.5+) */
 } AmArrow;
 
 typedef void (*AmArrowFn)(void *user, const AmArrow *a);
@@ -54,7 +55,7 @@ typedef struct AmTypeDesc {
     int type;               /* 1..43 to take over a game type, or 0 for a new type with key */
     const char *key;        /* new type: name unique within the mod, e.g. "splitter" */
     const char *name;       /* shown to players */
-    const char *desc;       /* hover text, may be NULL */
+    const char *desc;       /* tooltip "On activation:" line, may be NULL */
     int glow;               /* glow green while powered: 1, 0, or -1 for the default (1); for another colour use glow_colour */
     int toolbar;            /* put it in the "Mods" toolbar row: 1, 0, or -1 for the default (1) */
     const char *sprite;     /* PNG, relative to the mod's folder, or NULL */
@@ -62,6 +63,7 @@ typedef struct AmTypeDesc {
     AmArrowFn late;         /* phase 5, after this tick's edits are applied, may be NULL */
     void *user;             /* passed back to tick and late */
     int glow_colour;        /* signal colour while powered, 1..255; 0 = use glow (green when on). Added in 2.3 */
+    const char *when;       /* tooltip "Activates:" line, may be NULL. Added in 2.5 */
 } AmTypeDesc;
 
 typedef struct AmHost {
@@ -99,6 +101,9 @@ typedef struct AmHost {
 
     /* ---- anytime */
     void (*log)(const char *fmt, ...);
+
+    /* ---- the signal colour (1..15) for a name such as "cyan", or 0. Added in 2.5 */
+    int  (*colour)(const char *name);
 } AmHost;
 
 typedef int (*AmPluginInit)(const AmHost *host);

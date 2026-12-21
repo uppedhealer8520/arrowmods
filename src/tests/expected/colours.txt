@@ -1,0 +1,47 @@
+colours patched 1
+signal as the shader gets it: 0>0 1>1 2>2 3>3 4>4 5>5 6>6 7>7 8>8 9>9 10>10 11>11 12>12 13>13 14>14 15>15
+clamp: 0.0,15.0
+lamp dot cap: min(input.extra & 0xfu,15u)
+lamps ut0 t0: 0=0 16=0 1=0 7=0 15=0
+lamps ut0 t1: 0=0 16=0 1=0 7=0 15=0
+lamps ut0 t2: 0=7 16=7 1=1 7=7 15=15
+lamps ut0 t3: 0=7 16=7 1=1 7=7 15=15
+lamps ut0 t4: 0=7 16=7 1=1 7=7 15=15
+lamps ut0 t5: 0=0 16=0 1=0 7=0 15=0
+lamps ut1 t0: 0=0 16=0 1=0 7=0 15=0
+lamps ut1 t1: 0=0 16=0 1=0 7=0 15=0
+lamps ut1 t2: 0=7 16=7 1=1 7=7 15=15
+lamps ut1 t3: 0=7 16=7 1=1 7=7 15=15
+lamps ut1 t4: 0=7 16=7 1=1 7=7 15=15
+lamps ut1 t5: 0=0 16=0 1=0 7=0 15=0
+lamps ut2 t0: 0=0 16=0 1=0 7=0 15=0
+lamps ut2 t1: 0=0 16=0 1=0 7=0 15=0
+lamps ut2 t2: 0=7 16=7 1=1 7=7 15=15
+lamps ut2 t3: 0=7 16=7 1=1 7=7 15=15
+lamps ut2 t4: 0=7 16=7 1=1 7=7 15=15
+lamps ut2 t5: 0=0 16=0 1=0 7=0 15=0
+lamp menu: built 1, 9 buttons added
+wall menu: built 1, 0 buttons added
+[a_lua] red 1
+[a_lua] orange 5
+[a_lua] yellow 3
+[a_lua] lime 10
+[a_lua] green 4
+[a_lua] maroon 11
+[a_lua] teal 8
+[a_lua] cyan 8
+[a_lua] blue 2
+[a_lua] navy 12
+[a_lua] purple 13
+[a_lua] magenta 6
+[a_lua] pink 9
+[a_lua] white 7
+[a_lua] grey 15
+[a_lua] brown 14
+[a_lua] case 8 15
+[a_lua] bad false
+[a_lua] bad false
+[a_lua] bad false
+[b_js] js 9
+[c_py] py 12
+[c_py] unknown refused: arrows.colour: not a colour name (red, orange, yellow, lime, green, maroon, cyan, blue, navy, purple, magenta, pink, white, grey, brown)

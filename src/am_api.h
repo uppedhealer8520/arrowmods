@@ -55,8 +55,11 @@ typedef struct {
     int glow;               // signal colour shown while powered: 0 = none, 1..255 (AM_GLOW_GREEN = 4 is the default)
     int toolbar;            // put it in the "Mods" toolbar row
     AmCb tick, late;
+    const char *when;       // tooltip "Activates:" line (desc is "On activation:"), may be NULL
 } AmDef;
 AM_HIDDEN int am_define(const AmDef *d, char *err, size_t errn);   // the type's ID, or 0
+// The signal colour (1..15) for a colour name such as "cyan". 0 and err on failure.
+AM_HIDDEN int am_colour(const char *name, char *err, size_t errn);
 AM_HIDDEN int am_toolbar_group(const int *types, int n, char *err, size_t errn);
 // Send rule for a type, given for the arrow pointing up and not flipped: targets as (dx,dy) with
 // up = (0,-1); each must be one step, one diagonal step or two steps straight. Up to 4 targets.

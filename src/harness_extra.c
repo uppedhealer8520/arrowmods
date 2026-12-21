@@ -99,8 +99,8 @@ static void api2(void) {
     // names and hover text, through the game's own lookup (hooked)
     {
         static const char *keys[] = { "name", "activates", "activation", "always" };
-        int types[] = { T_NORMAL, L_byte(relay), L_byte(pusher), 60 };   // the game asks with toolbar bytes
-        for (int k = 0; k < 4; k++) for (int f = 0; f < 4; f++) {
+        int types[] = { T_NORMAL, L_byte(relay), L_byte(pusher), L_byte(twin), 60 };   // the game asks with toolbar bytes
+        for (int k = 0; k < 5; k++) for (int f = 0; f < 4; f++) {
             uint64_t o[3] = {0};
             ((desc_fn)(base + FN[F_DESC].va))(o, 0, keys[f], strlen(keys[f]), (uint32_t)types[k]);
             if (o[0] == (uint64_t)-1) printf("text type %d %s: (none)\n", types[k], keys[f]);
@@ -338,12 +338,153 @@ static void many(void) {
     if (getenv("AM_MANYSAVE")) { printf("== save and load back (variants are kept)\n"); save_reload(0); }
 }
 
+// ---- a.inputs and the only_one mod (AM_INPUTS=1) with mods/only_one and the probes in tests/inputs.
+// A target at (1,y) faces right; feeders point into it from the left, below and above.
+static void feeders(int y, int target) {
+    put(1, y, target, 1); put(2, y, T_NORMAL, 1);
+    put(0, y, T_NORMAL, 1); put(1, y + 1, T_NORMAL, 0); put(1, y - 1, T_NORMAL, 2);
+}
+static void feed(int y, int n) {
+    if (n > 0) g_add_in(M, 0, y, 0);
+    if (n > 1) g_add_in(M, 1, y + 1, 0);
+    if (n > 2) g_add_in(M, 1, y - 1, 0);
+}
+static void inputs(void) {
+    int one = am_type_lookup("only_one:only_one");
+    int probe[3] = { am_type_lookup("probe_js:p"), am_type_lookup("probe_lua:p"), am_type_lookup("probe_py:p") };
+    static const char *lang[3] = { "js", "lua", "py" };
+    printf("ids found: %d\n", one && probe[0] && probe[1] && probe[2]);
+    for (int i = 0; i < 3; i++) step();
+    for (int n = 0; n <= 3; n++) feeders(n * 5, one);
+    for (int k = 0; k < 3; k++) for (int n = 0; n <= 3; n++) feeders(100 + k * 30 + n * 5, probe[k]);
+    // gates feeding a gate: C at (21,0) faces right, fed by gate A on its left and gate B below it
+    for (int n = 1; n <= 2; n++) {
+        int y = n * 10;
+        put(21, y, one, 1); put(22, y, T_NORMAL, 1);
+        put(20, y, one, 1); put(19, y, T_NORMAL, 1);
+        put(21, y + 1, one, 0); put(21, y + 2, T_NORMAL, 0);
+    }
+    put(40, 0, one, 1); put(41, 0, T_NORMAL, 1);       // player input straight into the gate
+    for (int i = 0; i < 3; i++) step();
+    for (int n = 0; n <= 3; n++) {
+        int y = n * 5;
+        const int c[][2] = { { 1, y }, { 2, y } };
+        printf("== only_one with %d input(s)\n", n);
+        for (int t = 0; t < 5; t++) { if (t == 1) feed(y, n); step(); show(t, c, 2); }
+    }
+    for (int k = 0; k < 3; k++) for (int n = 0; n <= 3; n++) {
+        int y = 100 + k * 30 + n * 5, most = 0;
+        for (int t = 0; t < 5; t++) {
+            if (t == 1) feed(y, n);
+            step();
+            uint8_t *r = rec_at(M, 1, y);
+            if (r && rec_extra(r) > most) most = rec_extra(r);
+        }
+        printf("%s probe, %d fed: a.inputs peaked at %d\n", lang[k], n, most);
+    }
+    for (int n = 1; n <= 2; n++) {
+        int y = n * 10;
+        const int c[][2] = { { 20, y }, { 21, y + 1 }, { 21, y }, { 22, y } };
+        printf("== %d gate(s) feeding a gate\n", n);
+        for (int t = 0; t < 7; t++) {
+            if (t == 1) { g_add_in(M, 19, y, 0); if (n == 2) g_add_in(M, 21, y + 2, 0); }
+            step(); show(t, c, 4);
+        }
+    }
+    static const int D[][2] = { { 40, 0 }, { 41, 0 } };
+    printf("== player input straight into the gate\n");
+    for (int t = 0; t < 4; t++) { if (t == 1) g_add_in(M, 40, 0, 0); step(); show(t, D, 2); }
+}
+
+// ---- toolbar tooltips (AM_TOOLTIP=1, Linux build only): the game's own arrow_tooltip::text_for_arrow,
+// which returns None (no tooltip at all) unless the type has both a name and an "activates" line.
+#define VA_TEXT_FOR_ARROW 0x4754df0
+static void tooltip(void) {
+#ifndef _WIN32
+    typedef void (*text_fn)(uint64_t *out, uint32_t type);
+    static const char *mods[] = { "only_one:only_one", "probe_py:p", "probe_js:p", "probe_lua:p" };
+    int ids[] = { T_NORMAL, am_type_lookup(mods[0]), am_type_lookup(mods[1]), am_type_lookup(mods[2]), am_type_lookup(mods[3]),
+                  T_ROTATOR, T_DETECTOR, T_RECEIVER, T_SENDER, 36, 37, 39 };   // the rest are taken over
+    for (int i = 0; i < 12; i++) {
+        static uint64_t out[64];
+        int byte = L_byte(ids[i]);
+        ((text_fn)(base + VA_TEXT_FOR_ARROW))(out, (uint32_t)byte);
+        printf("type %d: toolbar tooltip %s\n", ids[i], out[0] == (uint64_t)-1 ? "MISSING" : "shown");
+        static const char *keys[] = { "name", "activates", "activation" };
+        for (int f = 0; f < 3; f++) {
+            uint64_t o[3] = {0};
+            ((desc_fn)(base + FN[F_DESC].va))(o, 0, keys[f], strlen(keys[f]), (uint32_t)byte);
+            if (o[0] == (uint64_t)-1) printf("  %s: (none)\n", keys[f]);
+            else printf("  %s: %.*s\n", keys[f], (int)o[2], (const char *)(uintptr_t)o[1]);
+        }
+    }
+#endif
+}
+
+// ---- custom colours (AM_COLOURS=1) with the mods in tests/colours. Dumps the colour functions as they
+// are in memory (colour_<n>.wgsl) so they can be checked with a shader compiler.
+static void colours(void) {
+    printf("colours patched %d\n", colours_ok);
+#ifndef _WIN32
+    typedef uint64_t (*enc_fn)(const uint8_t *rec, uint32_t cell, const uint8_t *params);
+    static const uint8_t params[64];
+    printf("signal as the shader gets it:");
+    for (int v = 0; v <= 15; v++) {
+        uint8_t rec[12] = {0};
+        rec[R_TYPE] = 1; rec[R_SIGNAL] = (uint8_t)v;
+        printf(" %d>%d", v, (int)(((enc_fn)(base + 0x47621a0))(rec, 0, params) >> 27 & 15));
+    }
+    printf("\n");
+#endif
+    printf("clamp: %.8s\n", (const char *)(base + COL_CLAMP));
+    printf("lamp dot cap: %.27s\n", (const char *)(base + LAMP_DOT));
+    // lamps: a white one (colour 0) lights with signal 7, a coloured one keeps its colour. The patch is
+    // in each of the three update_tick copies, so each one is run.
+    static const int extra_v[] = { 0, 16, 1, 7, 15 };
+    for (int v = 0; v < 3; v++) {
+        int y0 = v * 20;
+        for (int k = 0; k < 5; k++) {
+            put(0, y0 + k * 2, T_NORMAL, 1); put(1, y0 + k * 2, 27 + (k & 1), 1); g_set_extra(M, 1, y0 + k * 2, extra_v[k], 0);
+        }
+        for (int i = 0; i < 3; i++) step();
+        for (int t = 0; t < 6; t++) {
+            if (t >= 1 && t <= 3) for (int k = 0; k < 5; k++) g_add_in(M, 0, y0 + k * 2, 0);
+            struct { size_t cap; void *ptr; size_t len; } stats = { 0, (void *)4, 0 };
+            ((fn6)(base + FN[F_UT0 + v].va))(M, &stats, 0, 0, 0, 0);
+            printf("lamps ut%d t%d:", v, t);
+            for (int k = 0; k < 5; k++) { uint8_t *r = rec_at(M, 1, y0 + k * 2); printf(" %d=%d", extra_v[k], r[R_SIGNAL]); }
+            printf("\n");
+        }
+    }
+    typedef uint64_t (*view_fn)(uint64_t pos, uint64_t size, uint32_t colour, uint32_t x, uint32_t lamp, uint32_t y);
+#ifdef _WIN32
+    view_fn view = (view_fn)(base + 0x547470);
+#else
+    view_fn view = (view_fn)(base + 0x45877f0);
+#endif
+    const float wh[2] = { 288.0f, LAMP_HEIGHT };
+    uint64_t size; memcpy(&size, wh, sizeof size);
+    for (int lamp = 1; lamp >= 0; lamp--) {
+        lamp_swatches = 0;
+        uint64_t element = view(0, size, lamp ? 9 : 1, 0, (uint32_t)lamp, 0);
+        printf("%s menu: built %d, %d buttons added\n", lamp ? "lamp" : "wall", element != 0, lamp_swatches);
+    }
+    for (size_t i = 0; i < NCOL_SH; i++) {
+        char name[32]; snprintf(name, sizeof name, "colour_%d.wgsl", (int)i);
+        FILE *f = fopen(name, "wb");
+        if (f) { fwrite((const void *)(base + COL_SH[i].va), 1, COL_SH[i].len, f); fclose(f); }
+    }
+}
+
 static void extra(void) {
     if (getenv("AM_NAMES")) { names(); return; }
     if (getenv("AM_MENU")) { menu(); return; }
     if (getenv("AM_T50")) { t50(); return; }
     if (getenv("AM_API2")) { api2(); return; }
     if (getenv("AM_MANY")) { many(); return; }
+    if (getenv("AM_INPUTS")) { inputs(); return; }
+    if (getenv("AM_TOOLTIP")) { tooltip(); return; }
+    if (getenv("AM_COLOURS")) { colours(); return; }
     for (int i = 0; i < 3; i++) step();
     int p1[] = { 1 }, held[] = { 1, 2, 3 };
     // A: feed -> sender (facing right) -> junk -> receiver 6 ahead (facing up) -> plain arrow above

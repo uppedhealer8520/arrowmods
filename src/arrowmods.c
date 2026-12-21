@@ -50,7 +50,7 @@
 #define STB_IMAGE_IMPLEMENTATION
 #include "stb_image.h"
 
-#define AM_VERSION "2.4"
+#define AM_VERSION "2.5"
 
 enum { T_NORMAL = 1, T_PROJECTILE = 31, T_DETECTOR = 32, T_SCRIPT = 33, T_MESSAGE = 34, T_FLASH = 35,
        T_PISTON = 36, T_SWAP = 37, T_ROTATOR = 38, T_MIRROR = 39, T_RECEIVER = 40, T_SENDER = 41 };
@@ -60,7 +60,7 @@ enum { K_NONE = 0, K_SCRIPT = 2 };
 typedef struct {
     uint8_t kind, glow, toolbar;
     AmCb tick, late;        // per-arrow callbacks (phase 3 and phase 5)
-    char name[48], mod[64], key[48], desc[256];
+    char name[48], mod[64], key[48], desc[256], when[256];
 } TypeDef;
 static TypeDef tdef[AM_MAXTYPES];           // by logical ID (see am_api.h)
 static int host_live[AM_NTYPES];             // host 44..63: number of defined logical types on it
@@ -614,9 +614,17 @@ typedef struct {
     uint32_t ptick;        // tick the power value belongs to
     uint32_t push_tick;    // a mod sent a signal into it for this tick
     uint32_t hit_tick;     // a projectile hits it on this tick
+    int inputs;            // signals coming in on tick ptick (2.5)
+    int pushes;            // how many of them are sends and player input for push_tick
 } St;
 static St *st; static size_t stcap, stcount;
 static void relink_all(void);   // St entries move on rehash: lists keep pointers to them
+
+// One more signal put straight into a managed arrow for tick t (a send or player input).
+static void push(St *s, uint32_t t) {
+    if (s->push_tick != t) { s->push_tick = t; s->pushes = 0; }
+    s->pushes++;
+}
 
 static size_t sthash(void *m, int32_t x, int32_t y) {
     uint64_t h = (uint64_t)(uintptr_t)m * 0x9E3779B97F4A7C15ull ^ (uint64_t)(uint32_t)x * 0xC2B2AE3D27D4EB4Full ^ (uint64_t)(uint32_t)y * 0x165667B19E3779F9ull;
@@ -765,7 +773,7 @@ HIDDEN void note_add_in(void *map, int32_t x, int32_t y) {
     LOCK();
     MapSt *m = map_find(map);
     St *s = m ? st_find(map, x, y) : NULL;
-    if (s) s->push_tick = m->tick + 1;
+    if (s) push(s, m->tick + 1);
     UNLOCK();
 }
 
@@ -782,7 +790,7 @@ HIDDEN void note_proj(void *map, uint8_t *chunk, int32_t x, int32_t y) {
     St *s = m ? st_find(map, gx, gy) : NULL;
     // Called by the engine during tick N, after power was worked out for N: a normal arrow hit now
     // lights in this same tick, so the arrow is powered now, before the tick callbacks run.
-    if (s) { s->hit_tick = m->tick; if (s->ptick == m->tick) s->powered = 1; }
+    if (s) { s->hit_tick = m->tick; if (s->ptick == m->tick) { s->powered = 1; s->inputs++; } }
     UNLOCK();
     if (debug >= 2) logf_("projectile hits type %d at (%d,%d)\n", t, gx, gy);
 }
@@ -821,12 +829,14 @@ static int sends(const uint8_t *r) {
     return ru[0] && (ru[1] == 0 || ru[1] == s);
 }
 
-// Is anything sending into (x,y) this tick? Only the 12 cells a send rule can reach from are checked.
-static int powered_at(void *map, int32_t x, int32_t y) {
+// How many arrows are sending into (x,y) this tick. Only the 12 cells a send rule can reach from are
+// checked.
+static int inputs_at(void *map, int32_t x, int32_t y) {
     // Cells at least two away from the chunk edge read all 12 neighbours from their own chunk.
     uint8_t *own = NULL;
     int lx = x & 15, ly = y & 15;
     if (lx >= 2 && lx <= 13 && ly >= 2 && ly <= 13) own = rec_at(map, x, y);
+    int found = 0;
     for (int code = 0; code < 12; code++) {
         int32_t sx = x - CODE_OFF[code][0], sy = y - CODE_OFF[code][1];
         uint8_t *r = own ? own - (CODE_OFF[code][1] * 16 + CODE_OFF[code][0]) * 12 : rec_at(map, sx, sy);
@@ -835,9 +845,9 @@ static int powered_at(void *map, int32_t x, int32_t y) {
         const uint8_t *ru = rule(r[R_TYPE]);
         int o = (r[R_ROT] & 3) * 2 + (r[R_FLIP] & 1);
         int n = ru[2 + o]; if (n > 4) n = 4;
-        for (int k = 0; k < n; k++) if (ru[10 + o * 4 + k] == code) return 1;
+        for (int k = 0; k < n; k++) if (ru[10 + o * 4 + k] == code) { found++; break; }
     }
-    return 0;
+    return found;
 }
 
 static void set_glow(void *map, int32_t x, int32_t y, int colour, int on) {
@@ -985,7 +995,7 @@ HIDDEN int am_will_receive(int32_t x, int32_t y) {
     if (!cur_map) return 0;
     St *s = st_find(cur_map, x, y);
     if (s && s->push_tick == cur_tick + 1) return 1;
-    return powered_at(cur_map, x, y);
+    return inputs_at(cur_map, x, y) > 0;
 }
 HIDDEN int am_in_bounds(int32_t x, int32_t y) { return cur_map ? in_bounds(cur_map, x, y) : 0; }
 HIDDEN int am_blocked(int32_t x, int32_t y) { int b = cur_map ? g_blocked(cur_map, x, y) != 0 : 0; memo_reset(); return b; }
@@ -1027,7 +1037,7 @@ static void apply_edits(void *map, uint32_t tick) {
             break;
         case Q_SIGNAL: if (t) g_set_sig(map, e->x, e->y, e->a); break;
         case Q_SEND:
-            if (managed(t)) { St *s = st_find(map, e->x, e->y); if (s) s->push_tick = tick + 1; }
+            if (managed(t)) { St *s = st_find(map, e->x, e->y); if (s) push(s, tick + 1); }
             else if (t && !g_blocked(map, e->x, e->y)) g_add_in(map, e->x, e->y, 0);
             break;
         case Q_MOVE: {          // (x,y) -> (a,b); the arrow keeps its signal state
@@ -1094,7 +1104,9 @@ static void pre_tick(void *map) {
         Pos p = m->g[i];
         St *s = p.s;
         if (!s) continue;
-        s->powered = (uint8_t)((s->push_tick == tk || powered_at(map, p.x, p.y)) && !g_blocked(map, p.x, p.y));
+        s->inputs = inputs_at(map, p.x, p.y) + (s->push_tick == tk ? s->pushes : 0);
+        if (s->inputs && g_blocked(map, p.x, p.y)) s->inputs = 0;
+        s->powered = s->inputs > 0;
         s->ptick = tk;
         if (debug >= 2 && s->powered) logf_("t%u map %p powered type %d at (%d,%d)%s\n", tk, map, s->type, p.x, p.y, s->push_tick == tk ? " (sent)" : "");
     }
@@ -1128,7 +1140,7 @@ static void post_tick(void *map) {
                     q_push(Q_SEND, p.x + CODE_OFF[code[k]][0], p.y + CODE_OFF[code[k]][1], 0, 0, 0, 0);
             }
             if (has_cb(&d->tick)) {
-                AmArrow a = { p.x, p.y, L, rot, flip, rec_extra(r), r[R_SIGNAL], s->powered, m->tick, s->hit_tick == m->tick };
+                AmArrow a = { p.x, p.y, L, rot, flip, rec_extra(r), r[R_SIGNAL], s->powered, m->tick, s->hit_tick == m->tick, s->inputs };
                 call_arrow(&d->tick, &a);
                 memo_reset();
             }
@@ -1157,7 +1169,8 @@ static void post_tick(void *map) {
             const TypeDef *d = &tdef[L];
             if (d->kind != K_SCRIPT || !has_cb(&d->late)) continue;
             AmArrow a = { p.x, p.y, L, r[R_ROT] & 3, r[R_FLIP] & 1, rec_extra(r), r[R_SIGNAL],
-                          s->ptick == m->tick ? s->powered : 0, m->tick, s->hit_tick == m->tick };
+                          s->ptick == m->tick ? s->powered : 0, m->tick, s->hit_tick == m->tick,
+                          s->ptick == m->tick ? s->inputs : 0 };
             call_arrow(&d->late, &a);
             memo_reset();
         }
@@ -1571,9 +1584,300 @@ static void hk_tex(void *out, const uint8_t *bytes, size_t len, const char *name
     logf_("painted %d mod sprite(s) and %d placeholder(s) into %.*s (%ux%u)\n", npaint, nph, (int)nl, name, im->w, im->h);
 }
 
+static int loading;      // mods may only register while loading
+
+// ------------------------------------------------------------- the colour palette (2.5)
+// A signal colour is 4 bits in the game's draw data: 0 is off and the game uses 1..6, capping
+// everything above at 6. arrowmods raises the cap to 15 and rewrites the five colour tables in the
+// shaders in place, which adds 7..15. The numbers are fixed, so a colour never depends on which
+// mods are installed.
+#define COL_FIRST 7
+#define COL_EXTRA 9
+static const uint32_t extra_rgb[COL_EXTRA] = {
+    0xffffff, 0x00e5ff, 0xff80b0, 0xa0ff00, 0x800000, 0x1a22b0, 0x8a2be2, 0x8b4513, 0x808080 };
+static const char *const col_name[COL_FIRST + COL_EXTRA] = {
+    NULL, "red", "blue", "yellow", "green", "orange", "magenta",
+    "white", "cyan", "pink", "lime", "maroon", "navy", "purple", "brown", "grey" };
+static int colours_ok;
+
+static int same_word(const char *a, const char *b) {          // ignoring case
+    for (; *a && *b; a++, b++) if ((*a | 32) != *b) return 0;
+    return !*a && !*b;
+}
+HIDDEN int am_colour(const char *name, char *err, size_t errn) {
+    if (name && same_word(name, "gray")) name = "grey";
+    if (name && same_word(name, "teal")) name = "cyan";
+    for (int i = 1; name && i < COL_FIRST + COL_EXTRA; i++) if (same_word(name, col_name[i])) return i;
+    if (err) snprintf(err, errn, "not a colour name (red, orange, yellow, lime, green, maroon, cyan, blue, navy, purple, magenta, pink, white, grey, brown)");
+    return 0;
+}
+
+// The cap in instance_encoder::encode_chunk_arrow_instance (two paths).
+typedef struct { uint32_t va; uint8_t n, from[6], to[6]; } ColCap;
+// The WGSL colour functions, each replaced in place (kind: which table and result).
+typedef struct { uint32_t va, len; const char *head; int kind; } ColShader;
+#ifdef _WIN32
+static const ColCap COL_CAP[] = {
+    { 0x7c3afb, 4, {0x41,0x83,0xf8,0x06},      {0x41,0x83,0xf8,0x0f} },
+    { 0x7c3aff, 5, {0xb8,0x06,0x00,0x00,0x00}, {0xb8,0x0f,0x00,0x00,0x00} },
+    { 0x7c3b22, 2, {0x3c,0x06},                {0x3c,0x0f} },
+    { 0x7c3b26, 2, {0xb0,0x06},                {0xb0,0x0f} },
+};
+static const ColShader COL_SH[] = {
+    { 0x2644614, 498, "fn signal_color_dark(", 0 },
+    { 0x264480a, 499, "fn signal_color_light(", 1 },
+    { 0x2646da3, 494, "fn signal_color(", 2 },
+    { 0x2646f95, 494, "fn bright_color(", 3 },
+    { 0x264aeb3, 615, "fn fs_signal(", 4 },
+};
+#define COL_CLAMP 0x2647202
+#else
+static const ColCap COL_CAP[] = {
+    { 0x47622e2, 3, {0x83,0xf9,0x06},          {0x83,0xf9,0x0f} },
+    { 0x47622e5, 5, {0xb8,0x06,0x00,0x00,0x00}, {0xb8,0x0f,0x00,0x00,0x00} },
+    { 0x4762311, 2, {0x3c,0x06},                {0x3c,0x0f} },
+    { 0x4762315, 2, {0xb0,0x06},                {0xb0,0x0f} },
+};
+static const ColShader COL_SH[] = {
+    { 0x13e4b28, 488, "fn signal_color_dark(", 0 },
+    { 0x13e4d12, 489, "fn signal_color_light(", 1 },
+    { 0x13e719b, 484, "fn signal_color(", 2 },
+    { 0x13e7381, 484, "fn bright_color(", 3 },
+    { 0x13eb097, 602, "fn fs_signal(", 4 },
+};
+#define COL_CLAMP 0x13e75e0
+#endif
+#define NCOL_CAP (sizeof COL_CAP / sizeof *COL_CAP)
+#define NCOL_SH (sizeof COL_SH / sizeof *COL_SH)
+
+// The replacement for one colour function, padded with spaces to the original's length. Entries 0..6
+// are the game's own colours, 7..15 ours. bright_color stores a third of each value.
+static int colour_text(const ColShader *p, char *out, size_t n) {
+    static const uint32_t game[4][7] = {
+        { 0xffffff, 0xff0000, 0x4d80ff, 0xffff00, 0x00cc00, 0xff9900, 0xff33ff },   // tile, dark theme
+        { 0x000000, 0xff0000, 0x4d80ff, 0xffff00, 0x00cc00, 0xff9900, 0xff33ff },   // tile, light theme
+        { 0x000000, 0xff0000, 0x4d80ff, 0xffff00, 0x00cc00, 0xffb333, 0xff33ff },   // glow and projectiles
+        { 0x000000, 0xff3c3c, 0x2b3cff, 0xffff1a, 0x2bff2b, 0xd4661a, 0xff44ff },   // bright glow / 3
+    };
+    const uint32_t *base_col = game[p->kind == 4 ? 2 : p->kind];
+    char tab[200]; size_t t = 0;
+    for (int i = 0; i < 16; i++) {
+        uint32_t v = i < COL_FIRST ? base_col[i] : extra_rgb[i - COL_FIRST];
+        if (p->kind == 3 && i >= COL_FIRST) {          // bright: colour * 2.5 + 0.5, stored / 3
+            uint32_t b = 0;
+            for (int s = 16; s >= 0; s -= 8) b |= (((v >> s & 255) * 5 + 255) / 6) << s;
+            v = b;
+        }
+        t += (size_t)snprintf(tab + t, sizeof tab - t, "%s0x%06xu", i ? "," : "", v);
+    }
+    #define SPLIT "let t=vec3<u32>(v>>16u,v>>8u,v)&vec3<u32>(255u);"
+    int w;
+    if (p->kind == 4)
+        w = snprintf(out, n, "fn fs_signal(input:VertexOut)->@location(0) vec4<f32>{var c=array<u32,16>(%s);let v=c[min(input.signal,15u)];" SPLIT
+                     "let a=select(input.opacity*input.bloom_fade,0.,input.signal==0u);return vec4<f32>(vec3<f32>(t)/255.*a,a);\n}", tab);
+    else
+        w = snprintf(out, n, "%si:u32)->vec4<f32>{var c=array<u32,16>(%s);let v=c[min(i,15u)];" SPLIT "return vec4<f32>(%s,%s);\n}",
+                     p->head, tab, p->kind == 3 ? "vec3<f32>(t)*(3./255.)" : "vec3<f32>(t)/255.",
+                     p->kind >= 2 ? "select(1.,0.,i==0u)" : "1.");
+    #undef SPLIT
+    if (w < 0 || (size_t)w > p->len || p->len >= n) return 0;
+    memset(out + w, ' ', p->len - (size_t)w); out[p->len] = 0;
+    return 1;
+}
+// Check every site first, then patch all of them.
+static int patch_colours(void) {
+    char txt[640];
+    const char *clamp = (const char *)(base + COL_CLAMP);
+    if (memcmp(clamp, "0.0, 6.0", 8)) return 0;
+    for (size_t i = 0; i < NCOL_CAP; i++) if (memcmp((void *)(base + COL_CAP[i].va), COL_CAP[i].from, COL_CAP[i].n)) return 0;
+    for (size_t i = 0; i < NCOL_SH; i++) {
+        const char *at = (const char *)(base + COL_SH[i].va);
+        if (memcmp(at, COL_SH[i].head, strlen(COL_SH[i].head)) || at[COL_SH[i].len - 1] != '}' || !colour_text(&COL_SH[i], txt, sizeof txt)) return 0;
+    }
+    int ok = write_code((void *)(base + COL_CLAMP), "0.0,15.0", 8);
+    for (size_t i = 0; i < NCOL_CAP; i++) ok &= write_code((void *)(base + COL_CAP[i].va), COL_CAP[i].to, COL_CAP[i].n);
+    for (size_t i = 0; i < NCOL_SH; i++) {
+        colour_text(&COL_SH[i], txt, sizeof txt);
+        ok &= write_code((void *)(base + COL_SH[i].va), txt, COL_SH[i].len);
+    }
+    return ok;
+}
+
+// ------------------------------------------------------------- lamp colours 7..15 (2.5)
+// The lamp's centre dot is tinted by the sprite shader, which caps the colour at 6, and the lamp
+// menu (lamp_signal_menu) has one button per colour 1..6 in two rows of three. Three more rows are
+// added where the second row is pushed onto the column, built with the game's own button, row and
+// column functions, and the menu (fixed size, set in three places) is made tall enough for them.
+// Walls share the menu code but not the size or these rows.
+typedef void (*swatch_fn)(void *button, uint32_t selected, uint32_t colour);    // view::{closure#2}
+typedef void (*row3_fn)(void *row, void *elements);                             // Row::with_children::<3>
+typedef void (*push_fn)(void *out, void *column, void *element);                // Column::push
+#ifdef _WIN32
+#define LAMP_SWATCH 0x4b73f0
+#define LAMP_ROW3   0x388390
+#define LAMP_PUSH   0x38e1a0
+#define LAMP_SITE   0x548008          // the push of the second lamp row
+#define LAMP_VT     0x150ddd8         // Element vtable of a button
+#define LAMP_DOT    0x2644ca4
+static const uint32_t LAMP_SIZE[] = { 0x547385, 0x54cf79, 0x79448b };
+static const uint8_t LAMP_SWATCH_B[] = { 0x55,0x41,0x57,0x41,0x56,0x56,0x57,0x53,0x48,0x81,0xec,0x38,0x01 };
+static const uint8_t LAMP_ROW3_B[]   = { 0x55,0x56,0x48,0x81,0xec,0x48,0x01,0x00,0x00 };
+static const uint8_t LAMP_SELECTED[] = { 0x41,0x89,0xd9 };          // mov r9d, ebx (the lamp's colour)
+#else
+#define LAMP_SWATCH 0x4522540
+#define LAMP_ROW3   0x4403d70
+#define LAMP_PUSH   0x44086a0
+#define LAMP_SITE   0x45882cb
+#define LAMP_VT     0x540c898
+#define LAMP_DOT    0x13e5190
+static const uint32_t LAMP_SIZE[] = { 0x458776c, 0x458b8c4, 0x472fba6 };
+static const uint8_t LAMP_SWATCH_B[] = { 0x55,0x41,0x57,0x41,0x56,0x41,0x54,0x53,0x48,0x81,0xec,0x00,0x01 };
+static const uint8_t LAMP_ROW3_B[]   = { 0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x53 };
+static const uint8_t LAMP_SELECTED[] = { 0x89,0xe9 };               // mov ecx, ebp
+#endif
+#define LAMP_ROWS 3
+#define LAMP_HEIGHT (216.0f + LAMP_ROWS * (56 + 14))      // button height + column spacing
+#define BUTTON_SIZE 0x60
+#define ROW_SIZE    0x40
+#define COLUMN_SIZE 0x48
+static int lamp_swatches;             // buttons added by the last build of the menu (for the harness)
+
+static void swatch_colour(uint8_t *button, uint32_t colour, int selected) {
+    uint32_t rgb = extra_rgb[colour - COL_FIRST];
+    float *style;                       // the button's style: fill, border colour (RGBA), selected
+    button[0x11] = (uint8_t)colour;     // the colour in its message
+    memcpy(&style, button + 0x38, sizeof style);
+    for (int i = 0; i < 3; i++) {
+        float c = (float)(rgb >> (16 - 8 * i) & 255) / 255.0f;
+        style[i] = c * 0.92f + 0.08f; style[4 + i] = c;
+    }
+    ((uint8_t *)style)[0x20] = (uint8_t)selected;
+}
+static void lamp_push(void *out, void *column, void *row, uint32_t selected) {
+    swatch_fn swatch = (swatch_fn)(base + LAMP_SWATCH);
+    row3_fn row3 = (row3_fn)(base + LAMP_ROW3);
+    push_fn push = (push_fn)(base + LAMP_PUSH);
+    _Alignas(16) uint8_t col[COLUMN_SIZE + 8], next[COLUMN_SIZE + 8];
+    uint8_t style[6];                   // spacing and alignment of the game's own row
+    memcpy(style, (uint8_t *)row + 0x38, sizeof style);
+    push(col, column, row);
+    lamp_swatches = 0;
+    for (int r = 0; r < LAMP_ROWS; r++) {
+        struct { void *data; const void *vtable; } el[3];
+        for (int k = 0; k < 3; k++) {
+            uint32_t colour = (uint32_t)(COL_FIRST + r * 3 + k);
+            _Alignas(16) uint8_t button[BUTTON_SIZE + 8];
+            swatch(button, selected, 1);
+            swatch_colour(button, colour, (selected & 0xff) == colour);
+            void *boxed = game_alloc(BUTTON_SIZE);
+            if (!boxed) { memcpy(out, col, COLUMN_SIZE); return; }
+            memcpy(boxed, button, BUTTON_SIZE);
+            el[k].data = boxed; el[k].vtable = (const void *)(base + LAMP_VT);
+        }
+        _Alignas(16) uint8_t made[ROW_SIZE + 8];
+        row3(made, el);
+        memcpy(made + 0x38, style, sizeof style);
+        push(next, col, made);
+        memcpy(col, next, COLUMN_SIZE);
+        lamp_swatches += 3;
+    }
+    memcpy(out, col, COLUMN_SIZE);
+}
+// Executable memory within reach of a call rel32 from the game.
+static uint8_t *alloc_near(uintptr_t at) {
+    for (uintptr_t step = 1; step < 0x4000; step++) {
+        uintptr_t want = (at & ~(uintptr_t)0xffff) - step * 0x10000;
+#ifdef _WIN32
+        uint8_t *p = VirtualAlloc((void *)want, 4096, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+        if (p) return p;
+#else
+        uint8_t *p = mmap((void *)want, 4096, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (p == MAP_FAILED) continue;
+        if (at - (uintptr_t)p < 0x40000000u) return p;
+        munmap(p, 4096);
+#endif
+    }
+    return NULL;
+}
+// Check every site first, then patch all of them.
+static int patch_lamp_menu(void) {
+    uint8_t *site = (uint8_t *)(base + LAMP_SITE), *dot = (uint8_t *)(base + LAMP_DOT);
+    static const float size[2] = { 288.0f, 216.0f };
+    int32_t rel;
+    memcpy(&rel, site + 1, 4);
+    if (site[0] != 0xe8 || (uintptr_t)site + 5 + (intptr_t)rel != base + LAMP_PUSH) return 0;
+    if (memcmp((void *)(base + LAMP_SWATCH), LAMP_SWATCH_B, sizeof LAMP_SWATCH_B)) return 0;
+    if (memcmp((void *)(base + LAMP_ROW3), LAMP_ROW3_B, sizeof LAMP_ROW3_B)) return 0;
+    if (memcmp(dot, "min(input.extra & 0xfu, 6u)", 27)) return 0;
+    for (int i = 0; i < 3; i++) if (memcmp((void *)(base + LAMP_SIZE[i] + 2), size, sizeof size)) return 0;
+    uint8_t *t = alloc_near((uintptr_t)site);
+    if (!t) return 0;
+    size_t n = sizeof LAMP_SELECTED;
+    uint64_t to = (uint64_t)(uintptr_t)lamp_push;
+    memcpy(t, LAMP_SELECTED, n);
+    t[n] = 0xff; t[n + 1] = 0x25; memset(t + n + 2, 0, 4); memcpy(t + n + 6, &to, 8);    // jmp [rip]
+    rel = (int32_t)((intptr_t)t - (intptr_t)(site + 5));
+    float h = LAMP_HEIGHT;
+    int ok = write_code(dot + 23, "15u", 3);
+    for (int i = 0; i < 3; i++) ok &= write_code((void *)(base + LAMP_SIZE[i] + 6), &h, sizeof h);
+    ok &= write_code(site + 1, &rel, sizeof rel);
+    return ok;
+}
+
+// ------------------------------------------------------------- white lamps (2.5)
+// A powered lamp's signal is its colour number, and white is colour 0, which also means "off", so
+// the game never lights a white lamp. The lamp case of each update_tick copy (load the extra byte,
+// keep the low 4 bits, jump on) is moved to a cave that turns a 0 into the white signal, 7. It is a
+// patch and not a mod because a mod would have to run for every lamp on every tick.
+#ifdef _WIN32
+static const uint32_t WHITE_SITE[] = { 0x8a737b, 0x8ac4a3, 0x8b2157 };
+static const uint8_t WHITE_LOAD[] = { 0x0f,0xb6,0x04,0x81, 0x24,0x0f };         // movzx eax; and al,15
+#define WHITE_JMP 0xeb                // jmp rel8
+#define WHITE_MOV 0xb0                // mov al, imm8
+#else
+static const uint32_t WHITE_SITE[] = { 0x4846f90, 0x484b534, 0x48506e7 };
+static const uint8_t WHITE_LOAD[] = { 0x0f,0xb6,0x0c,0x81, 0x80,0xe1,0x0f };    // movzx ecx; and cl,15
+#define WHITE_JMP 0xe9                // jmp rel32
+#define WHITE_MOV 0xb1                // mov cl, imm8
+#endif
+#define NWHITE (sizeof WHITE_SITE / sizeof *WHITE_SITE)
+// Check every copy first, then patch all of them.
+static int patch_white_lamps(void) {
+    const size_t load = sizeof WHITE_LOAD, jmp = WHITE_JMP == 0xeb ? 2 : 5;
+    uintptr_t back[NWHITE];
+    for (size_t i = 0; i < NWHITE; i++) {
+        const uint8_t *at = (const uint8_t *)(base + WHITE_SITE[i]);
+        if (memcmp(at, WHITE_LOAD, load) || at[load] != WHITE_JMP) return 0;
+        int32_t rel;
+        if (jmp == 2) rel = (int8_t)at[load + 1]; else memcpy(&rel, at + load + 1, 4);
+        back[i] = (uintptr_t)at + load + jmp + (intptr_t)rel;
+    }
+    uint8_t *cave = alloc_near(base + WHITE_SITE[0]);
+    if (!cave) return 0;
+    int ok = 1;
+    for (size_t i = 0; i < NWHITE; i++, cave += 32) {
+        uint8_t *at = (uint8_t *)(base + WHITE_SITE[i]), patch[12];
+        memcpy(cave, WHITE_LOAD, load);
+        size_t n = load;
+        cave[n++] = 0x75; cave[n++] = 0x02;              // jnz +2: a colour other than white
+        cave[n++] = WHITE_MOV; cave[n++] = COL_FIRST;    // white
+        cave[n++] = 0xe9;
+        int32_t rel = (int32_t)((intptr_t)back[i] - (intptr_t)(cave + n + 4));
+        memcpy(cave + n, &rel, 4);
+        rel = (int32_t)((intptr_t)cave - (intptr_t)(at + 5));
+        memset(patch, 0x90, sizeof patch);
+        patch[0] = 0xe9; memcpy(patch + 1, &rel, 4);
+        ok &= write_code(at, patch, load + jmp);
+    }
+    return ok;
+}
+
 // ------------------------------------------------------------- names and hover text
-// The tooltip asks arrow_description_text_opt for "arrow.<type>.<field>" (fields: name, activates,
-// activation, always). For a mod's type it answers name and activation (the mod's desc) itself.
+// The tooltip asks arrow_description_text_opt for "arrow.<type>.<field>" and adds the labels itself:
+// "activates" is shown as "Activates:" (a mod's when), "activation" as "On activation:" (its desc).
+// Fields: name, activates, activation, always. The game shows no tooltip at all unless both name and
+// activates exist. A mod type always gets name and both lines; a taken-over game type keeps the game's
+// text for whatever the mod leaves out.
 typedef void *(*desc_fn)(void *out, uint32_t lang, const char *key, size_t klen, uint32_t type);
 static desc_fn orig_desc;
 static void put_string(void *out, const char *s) {          // Option<String>::Some, game allocator
@@ -1585,24 +1889,38 @@ static void put_string(void *out, const char *s) {          // Option<String>::S
     o[0] = n; o[1] = (uint64_t)(uintptr_t)p; o[2] = n;
 }
 static int reg_owner(int id);
+// The "On activation" line of a mod type without a desc, from its send rule.
+static const char *default_does(int L) {
+    if (!soft_rule[L].set || !soft_rule[L].n) return "Not described by its mod.";
+    int c = soft_rule[L].code[0][0];
+    if (soft_rule[L].n == 1 && CODE_OFF[c][0] == 0 && CODE_OFF[c][1] == -1) return "Sends a signal forwards.";
+    return "Sends a signal.";
+}
 static void *hk_desc(void *out, uint32_t lang, const char *key, size_t klen, uint32_t type) {
     type &= 0xff;
     int L = byte_L((int)type);                     // toolbar bytes: aliases stand for variant types
     if (key && (L < 0 || (L < AM_MAXTYPES && (tdef[L].kind == K_SCRIPT || L >= AM_FIRST_MOD)))) {
         const TypeDef *t = L > 0 ? &tdef[L] : NULL;
-        // "activates" is when it activates, "activation" is what it does: desc goes in the latter
-        int is_name = klen == 4 && !memcmp(key, "name", 4), is_act = klen == 10 && !memcmp(key, "activation", 10);
+        int is_name = klen == 4 && !memcmp(key, "name", 4);
+        int is_when = klen == 9 && !memcmp(key, "activates", 9), is_does = klen == 10 && !memcmp(key, "activation", 10);
         char buf[160];
         const char *txt = NULL;
         if (!t || t->kind != K_SCRIPT) {                        // a mod type whose mod isn't loaded
             int i = L > 0 ? reg_owner(L) : -1;
             if (is_name) txt = "Mod arrow (mod not loaded)";
-            else if (is_act && L > 0) { snprintf(buf, sizeof buf, "Type %d%s%s. Install that mod to use it.", L, i >= 0 ? ", from " : "", i >= 0 ? reg[i].k : ""); txt = buf; }
-            else if (is_act) txt = "A mod arrow type whose mod is not installed.";
-        } else if (is_name && t->name[0]) txt = t->name;
-        else if (is_act && t->desc[0]) txt = t->desc;
-        else if (!is_name && (L >= AM_FIRST_MOD || t->desc[0])) txt = NULL;   // drop the game's other lines
-        else return orig_desc(out, lang, key, klen, type);
+            else if (is_when) txt = "Never: its mod is not installed.";
+            else if (is_does && L > 0) { snprintf(buf, sizeof buf, "Nothing until that mod is installed (type %d%s%s).", L, i >= 0 ? ", " : "", i >= 0 ? reg[i].k : ""); txt = buf; }
+        } else {
+            int mod_type = L >= AM_FIRST_MOD;
+            const char *own = is_name ? t->name : is_when ? t->when : is_does ? t->desc : "";
+            if (own[0]) txt = own;
+            else if (mod_type && is_name) txt = "Mod arrow";
+            else if (mod_type && is_when) txt = "On any incoming signal.";
+            else if (mod_type && is_does) txt = default_does(L);
+            // the game's "always" line goes once a mod has described the type itself
+            else if (is_name || is_when || is_does || (!mod_type && !t->when[0] && !t->desc[0]))
+                return orig_desc(out, lang, key, klen, type);
+        }
         if (txt) put_string(out, txt); else *(uint64_t *)out = (uint64_t)-1;
         return out;
     }
@@ -1612,7 +1930,6 @@ static void *hk_desc(void *out, uint32_t lang, const char *key, size_t klen, uin
 // ------------------------------------------------------------- load-time API
 static const char *loading_mod = "";
 HIDDEN const char *am_mod_name(void) { return loading_mod; }
-static int loading;      // mods may only register while loading
 
 #define ERR(...) do { if (err && errn) snprintf(err, errn, __VA_ARGS__); return 0; } while (0)
 
@@ -1701,6 +2018,7 @@ HIDDEN int am_define(const AmDef *d, char *err, size_t errn) {
     t->tick = d->tick; t->late = d->late;
     snprintf(t->name, sizeof t->name, "%s", d->name ? d->name : "");
     snprintf(t->desc, sizeof t->desc, "%s", d->desc ? d->desc : "");
+    snprintf(t->when, sizeof t->when, "%s", d->when ? d->when : "");
     snprintf(t->key, sizeof t->key, "%s", d->key ? d->key : "");
     snprintf(t->mod, sizeof t->mod, "%s", loading_mod);
     if (d->toolbar) rows_add_mod_type(type);
@@ -2093,6 +2411,12 @@ static int install(void) {
     assign_aliases(aliases_ok);
     if (nvariant_unaliased) logf_("%d variant type(s) beyond the %d picture slots: drawn grey, not in the toolbar\n", nvariant_unaliased, B_LAST_ALIAS - B_UNKNOWN);
     finish_rows();
+    colours_ok = patch_colours();
+    if (!colours_ok) logf_("colours 7..15 could not be added (game code differs): they show magenta\n");
+    else {
+        if (!patch_lamp_menu()) logf_("lamp menu: game code differs, it keeps the original six colours\n");
+        if (!patch_white_lamps()) logf_("white lamps: game code differs, they do not light\n");
+    }
     build_sprite_tab();
     int rok = 0;
     if (cok) {                       // the caves replace the old "draw 44..63" byte patches

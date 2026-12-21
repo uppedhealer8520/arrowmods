@@ -94,7 +94,8 @@ static JSValue j_define(JSContext *c, JSValueConst this_val, int argc, JSValueCo
     AmDef d = { 0, NULL, NULL, NULL, AM_GLOW_GREEN, 1, AM_NOCB, AM_NOCB };
     if (get_int_prop(c, o, "type", 0, &d.type)) return JS_EXCEPTION;
     const char *key = str_prop(c, o, "key"), *name = str_prop(c, o, "name"), *desc = str_prop(c, o, "desc");
-    d.key = key; d.name = name; d.desc = desc;
+    const char *when = str_prop(c, o, "when");
+    d.key = key; d.name = name; d.desc = desc; d.when = when;
     {
         JSValue gv = JS_GetPropertyStr(c, o, "glow");
         if (JS_IsNumber(gv)) { int32_t g = 0; JS_ToInt32(c, &g, gv); d.glow = g; }
@@ -109,6 +110,7 @@ static JSValue j_define(JSContext *c, JSValueConst this_val, int argc, JSValueCo
     if (key) JS_FreeCString(c, key);
     if (name) JS_FreeCString(c, name);
     if (desc) JS_FreeCString(c, desc);
+    if (when) JS_FreeCString(c, when);
     if (!id) return JS_ThrowTypeError(c, "arrows.define: %s", err);
     d.type = id;
     JSValue sp = JS_GetPropertyStr(c, o, "sprite");
@@ -158,6 +160,16 @@ static JSValue j_sprite(JSContext *c, JSValueConst this_val, int argc, JSValueCo
     JS_FreeCString(c, s);
     if (!am_sprite(type, path, err, sizeof err)) return JS_ThrowTypeError(c, "arrows.sprite: %s", err);
     return JS_UNDEFINED;
+}
+static JSValue j_colour(JSContext *c, JSValueConst this_val, int argc, JSValueConst *argv) {
+    (void)this_val;
+    if (argc < 1 || !JS_IsString(argv[0])) return JS_ThrowTypeError(c, "arrows.colour(name)");
+    const char *s = JS_ToCString(c, argv[0]);
+    char err[256];
+    int n = am_colour(s, err, sizeof err);
+    JS_FreeCString(c, s);
+    if (!n) return JS_ThrowTypeError(c, "arrows.colour: %s", err);
+    return JS_NewInt32(c, n);
 }
 static JSValue j_on_tick(JSContext *c, JSValueConst this_val, int argc, JSValueConst *argv) {
     (void)this_val;
@@ -279,7 +291,7 @@ static JSValue j_log(JSContext *c, JSValueConst this_val, int argc, JSValueConst
 
 static const JSCFunctionListEntry API[] = {
     JS_CFUNC_DEF("define", 1, j_define), JS_CFUNC_DEF("rules", 2, j_rules), JS_CFUNC_DEF("toolbar", 1, j_toolbar),
-    JS_CFUNC_DEF("sprite", 2, j_sprite), JS_CFUNC_DEF("onTick", 1, j_on_tick), JS_CFUNC_DEF("on_tick", 1, j_on_tick),
+    JS_CFUNC_DEF("sprite", 2, j_sprite), JS_CFUNC_DEF("colour", 1, j_colour), JS_CFUNC_DEF("onTick", 1, j_on_tick), JS_CFUNC_DEF("on_tick", 1, j_on_tick),
     JS_CFUNC_DEF("onLate", 1, j_on_late), JS_CFUNC_DEF("on_late", 1, j_on_late), JS_CFUNC_DEF("type", 1, j_type),
     JS_CFUNC_DEF("move", 4, j_move), JS_CFUNC_DEF("swap", 4, j_swap),
     JS_CFUNC_DEF("blocked", 2, j_blocked), JS_CFUNC_DEF("claimed", 2, j_claimed),
@@ -379,6 +391,7 @@ AM_HIDDEN void am_js_tick(int ref, const AmArrow *a) {
     JS_SetPropertyStr(ctx, o, "signal", JS_NewInt32(ctx, a->signal));
     JS_SetPropertyStr(ctx, o, "powered", JS_NewBool(ctx, a->powered));
     JS_SetPropertyStr(ctx, o, "hit", JS_NewBool(ctx, a->hit));
+    JS_SetPropertyStr(ctx, o, "inputs", JS_NewInt32(ctx, a->inputs));
     JS_SetPropertyStr(ctx, o, "tick", JS_NewInt64(ctx, a->tick));
     call(ref, o, "tick");
 }

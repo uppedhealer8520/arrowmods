@@ -4,16 +4,20 @@ text type 1 activates: On any incoming signal.
 text type 1 activation: Sends a signal forwards.
 text type 1 always: (none)
 text type 44 name: Relay
-text type 44 activates: (none)
+text type 44 activates: On any incoming signal.
 text type 44 activation: Sends forward, like a normal arrow.
 text type 44 always: (none)
 text type 45 name: Pusher
-text type 45 activates: (none)
-text type 45 activation: (none)
+text type 45 activates: On any incoming signal.
+text type 45 activation: Not described by its mod.
 text type 45 always: (none)
+text type 48 name: Twin
+text type 48 activates: C++ when.
+text type 48 activation: Sends a signal.
+text type 48 always: (none)
 text type 60 name: Mod arrow (mod not loaded)
-text type 60 activates: (none)
-text type 60 activation: Type 60. Install that mod to use it.
+text type 60 activates: Never: its mod is not installed.
+text type 60 activation: Nothing until that mod is installed (type 60).
 text type 60 always: (none)
 == S1 relay (new type 44+, send rule only), then a normal-arrow control row
 t0   | (0,0) t1  r1 s0 e0   | (1,0) t44 r1 s0 e0   | (2,0) t1  r1 s0 e0  

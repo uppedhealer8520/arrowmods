@@ -11,7 +11,8 @@ static bool init() {
                 bool ok = am::rotate(r, (c->rot + 1) & 3);
                 am::log("t%u twin (%d,%d) rotates (%d,%d): %s", a.tick, a.x, a.y, r.x, r.y, ok ? "true" : "false");
             }
-        } });
+        },
+        .when = "C++ when." });
     if (!twin) return false;
     am::rules(twin, { {0, -1}, {0, 1} });
     am::on_tick([](uint32_t t) { if (t == 3) am::log("native on_tick reached tick 3"); });

@@ -1,4 +1,4 @@
-arrowmods 2.4 - mod loader for Logic Arrows (Lua, JavaScript and Python mods; native plugins opt-in)
+arrowmods 2.5 - mod loader for Logic Arrows (Lua, JavaScript and Python mods; native plugins opt-in)
 
 WINDOWS
   1. In Steam: right-click Logic Arrows > Manage > Browse local files.
@@ -6,7 +6,8 @@ WINDOWS
      (This replaces any older arrowmods / green-arrows dwmapi.dll.)
   3. Start the game normally; no launch option needed.
   4. arrowmods.log appears in the same folder. "ready: tracking ok, ticks ok, toolbar ok"
-     means it's working. Green arrows come from the bundled greenarrows mod (F8/F9 toolbar rows).
+     means it's working. Green arrows come from the bundled greenarrows mod (F8/F9 toolbar rows),
+     the Only One gate from the bundled only_one mod.
 
 LINUX / STEAM DECK, running the Windows version through Proton
   Same files as Windows, plus this launch option (Properties > General > Launch Options):

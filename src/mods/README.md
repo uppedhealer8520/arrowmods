@@ -1,4 +1,4 @@
-# Logic Arrows mods (arrowmods 2.4, mod API 2)
+# Logic Arrows mods (arrowmods 2.5, mod API 2)
 
 Put mods in this `mods` folder, next to `dwmapi.dll` (Windows) or `arrowmods.so` (Linux).
 A mod is one file (`mods/mymod.lua`, `mods/mymod.js`, `mods/mymod.py`) or a folder with a
@@ -28,7 +28,8 @@ API 1 mods (written for arrowmods 1.x) still work unchanged.
 arrows.define {
   key = "splitter",                    -- a new arrow type; arrowmods picks its ID (44 and up)
   name = "Splitter",                   -- shown in the game's hover text
-  desc = "Sends a signal to its left and right.",
+  when = "On any incoming signal.",         -- tooltip "Activates:"
+  desc = "Sends a signal left and right.",   -- tooltip "On activation:"
   sprite = "splitter.png",             -- optional, draw it pointing up
   rules = { targets = { {-1, 0}, {1, 0} } },   -- where it sends, for the arrow pointing up
 }
@@ -61,14 +62,29 @@ arrowmods is not running (or the game was updated).
 Named game types: `arrows.types.NORMAL` (1), `DETECTOR` (32), `PISTON` (36), `SWAP` (37),
 `ROTATOR` (38), `MIRROR` (39), `RECEIVER` (40), `SENDER` (41), `FREE_1` (42), `FREE_2` (43).
 
+## Colours
+
+`glow` and `arrows.signal` take a signal colour number: 0 off, 1 red, 2 blue, 3 yellow, 4 green,
+5 orange, 6 magenta, and from 2.5 also 7..15. You don't need the numbers: ask by name.
+
+```lua
+local CYAN = arrows.colour("cyan")
+arrows.define { key = "lamp", name = "Lamp", glow = CYAN }
+```
+
+The names, all 15 of them: `red`, `orange`, `yellow`, `lime`, `green`, `maroon`, `cyan` (or `teal`), `blue`,
+`navy`, `purple`, `magenta`, `pink`, `white`, `grey` (or `gray`), `brown`. Lamps have all of them
+in their menu too.
+
 ## arrows.define
 
 ```lua
 local ID = arrows.define {
   key = "pusher",             -- new type (or type = 1..43 to take one over)
   name = "Pusher",            -- hover text title
-  desc = "Pushes the arrow in front.",   -- hover text, what it does
-  glow = true,                -- true = green (default), false = none, or a colour: 1 red, 2 blue, 3 yellow, 4 green, 5 orange, 6 purple (7+ = purple)
+  when = "On any incoming signal.",      -- tooltip "Activates:", any text
+  desc = "Pushes the arrow in front.",   -- tooltip "On activation:", any text
+  glow = true,                -- true = green (default), false = none, or a colour: 1 red, 2 blue, 3 yellow, 4 green, 5 orange, 6 magenta, or any from arrows.colour
   toolbar = true,             -- put it on the toolbar's mod pages (default true)
   sprite = "pusher.png",      -- optional, relative to the mod's folder; any size, scaled to 256x256
   rules = { ... },            -- optional, same as arrows.rules
@@ -87,6 +103,9 @@ local ID = arrows.define {
 - `a.powered`: true if a signal reaches it this tick. This follows the game's own rules: it is
   true on exactly the ticks a normal arrow in the same place would light up, including a signal
   put straight into the arrow (a key binding, key mode) and a projectile hitting it.
+- `a.inputs`: how many signals are coming in this tick (2.5): arrows sending into it, plus sends
+  from mods, player input and projectile hits. `a.powered` is the same as `a.inputs > 0`. It is 0
+  while the arrow is blocked. Inputs that are off can't be seen.
 - `a.hit`: true if a projectile hit it this tick (it is then also `powered`). The game itself
   ignores projectiles that land on the green arrows and on mod types; arrowmods powers them.
 - `a.tick`: the tick number.
@@ -162,7 +181,10 @@ new types arrowmods sends while the arrow is powered. Either way the timing is a
 
 - `arrows.sprite(ID, "file.png")` or `sprite =`: a PNG with transparency, drawn pointing up,
   scaled to 256x256, used in both themes.
-- `name` and `desc` appear in the game's hover text (`desc` as the line saying what it does).
+- `name`, `when` and `desc` make the tooltip, laid out like the game's: the name, then
+  "Activates: `when`" and "On activation: `desc`". Write any text in them. A new type that leaves
+  `when` out says "On any incoming signal."; one without `desc` is described from its `rules` if it
+  has any. A taken-over game type keeps the game's text for what you leave out.
 - `arrows.toolbar{ ... }` adds a row of your own to the normal toolbar (rows show 5 slots, like
   the game's). Rows get the F-keys after the game's, in load order.
 - Every type defined with `toolbar = true` that no row holds goes on the mod pages. In the
@@ -218,6 +240,7 @@ table above (`host->move(...)` etc.); see the comments in `am_plugin.h`.
 
 - `greenarrows/main.lua`: the whole green and wireless rows written as a mod. It matches the
   old built-in code tick for tick (checked in the test harness).
+- `only_one/main.py`: a short Python gate using `a.inputs`: on when exactly one input is on.
 
 Delete or rename a mod's folder to turn it off. Names starting with `.` are skipped.
 

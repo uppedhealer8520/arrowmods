@@ -1,0 +1,96 @@
+type 1: toolbar tooltip shown
+  name: Arrow
+  activates: On any incoming signal.
+  activation: Sends a signal forwards.
+type 44: toolbar tooltip shown
+  name: Only One
+  activates: When exactly one input is on.
+  activation: Sends a signal forwards.
+type 47: toolbar tooltip shown
+  name: Mod arrow
+  activates: On any incoming signal.
+  activation: Not described by its mod.
+type 45: toolbar tooltip shown
+  name: Mod arrow
+  activates: On any incoming signal.
+  activation: Sends a signal forwards.
+type 46: toolbar tooltip shown
+  name: Mod arrow
+  activates: Lua when: any text!
+  activation: Lua desc.
+type 38: toolbar tooltip shown
+  name: Rotator
+  activates: On any incoming signal.
+  activation: Turns the arrow in front a quarter turn clockwise (counter-clockwise when flipped).
+type 32: toolbar tooltip shown
+  name: Update detector
+  activates: When the cell behind changes.
+  activation: Sends a signal forwards.
+type 40: toolbar tooltip shown
+  name: Receiver
+  activates: When an active sender points at it from 16 cells away at most, with no receiver in between.
+  activation: Sends a signal forwards.
+type 41: toolbar tooltip shown
+  name: Sender
+  activates: On any incoming signal.
+  activation: Lights the nearest receiver ahead, up to 16 cells away.
+type 36: toolbar tooltip shown
+  name: Piston
+  activates: On any incoming signal.
+  activation: Moves objects in front of it forward.
+type 37: toolbar tooltip shown
+  name: Swap
+  activates: On any incoming signal.
+  activation: Swaps the arrows in front of and behind it.
+type 39: toolbar tooltip shown
+  name: Mirror
+  activates: On any incoming signal.
+  activation: Flips the arrow in front of it.
+type 1: toolbar tooltip shown
+  name: Arrow
+  activates: On any incoming signal.
+  activation: Sends a signal forwards.
+type 64: toolbar tooltip shown
+  name: Only One
+  activates: When exactly one input is on.
+  activation: Sends a signal forwards.
+type 67: toolbar tooltip shown
+  name: Mod arrow
+  activates: On any incoming signal.
+  activation: Not described by its mod.
+type 65: toolbar tooltip shown
+  name: Mod arrow
+  activates: On any incoming signal.
+  activation: Sends a signal forwards.
+type 66: toolbar tooltip shown
+  name: Mod arrow
+  activates: Lua when: any text!
+  activation: Lua desc.
+type 38: toolbar tooltip shown
+  name: Rotator
+  activates: On any incoming signal.
+  activation: Turns the arrow in front a quarter turn clockwise (counter-clockwise when flipped).
+type 32: toolbar tooltip shown
+  name: Update detector
+  activates: When the cell behind changes.
+  activation: Sends a signal forwards.
+type 40: toolbar tooltip shown
+  name: Receiver
+  activates: When an active sender points at it from 16 cells away at most, with no receiver in between.
+  activation: Sends a signal forwards.
+type 41: toolbar tooltip shown
+  name: Sender
+  activates: On any incoming signal.
+  activation: Lights the nearest receiver ahead, up to 16 cells away.
+type 36: toolbar tooltip shown
+  name: Piston
+  activates: On any incoming signal.
+  activation: Moves objects in front of it forward.
+type 37: toolbar tooltip shown
+  name: Swap
+  activates: On any incoming signal.
+  activation: Swaps the arrows in front of and behind it.
+type 39: toolbar tooltip shown
+  name: Mirror
+  activates: On any incoming signal.
+  activation: Flips the arrow in front of it.

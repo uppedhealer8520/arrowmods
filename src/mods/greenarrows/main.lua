@@ -107,6 +107,8 @@ local lit = {}   -- key of receiver -> tick it is lit on
 
 arrows.define {
   type = T.SENDER, name = "Sender", toolbar = false,
+  when = "On any incoming signal.",
+  desc = "Lights the nearest receiver ahead, up to 16 cells away.",
   late = function(a)            -- after this tick's moves, like the built-in sender
     if not a.powered then return end
     for d = 1, 16 do
@@ -122,6 +124,8 @@ arrows.define {
 
 arrows.define {
   type = T.RECEIVER, name = "Receiver", glow = false, toolbar = false,
+  when = "When an active sender points at it from 16 cells away at most, with no receiver in between.",
+  desc = "Sends a signal forwards.",
   tick = function(a)
     local sending = lit[key(a.x, a.y)] == a.tick
     if sending then arrows.send(a:front(1)) end

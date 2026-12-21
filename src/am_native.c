@@ -29,6 +29,7 @@ static int h_define(const AmTypeDesc *td) {
     AmDef d = { td->type, td->key, td->name, td->desc, native_glow(td), td->toolbar < 0 ? 1 : !!td->toolbar,
                 td->tick ? (AmCb){ AM_NATIVE, -1, (void *)td->tick, td->user } : AM_NOCB,
                 td->late ? (AmCb){ AM_NATIVE, -1, (void *)td->late, td->user } : AM_NOCB };
+    if (td->size >= offsetof(AmTypeDesc, when) + sizeof td->when) d.when = td->when;
     int id = am_define(&d, err, sizeof err);
     if (!id) FAIL("define");
     if (td->sprite) {
@@ -41,6 +42,9 @@ static int h_rules(int type, int colour, const int (*tg)[2], int n) {
     char err[256]; if (!am_rules_set(type, colour, tg, n, err, sizeof err)) FAIL("rules"); return 1;
 }
 static int h_rules_clear(int type) { char err[256]; if (!am_rules_clear(type, err, sizeof err)) FAIL("rules_clear"); return 1; }
+static int h_colour(const char *name) {
+    char err[256]; int n = am_colour(name, err, sizeof err); if (!n) FAIL("colour"); return n;
+}
 static int h_sprite(int type, const char *png) {
     char err[256], path[4096];
     if (!png) return 0;
@@ -80,6 +84,7 @@ AM_HIDDEN void am_native_load(const char *path, const char *dir, const char *nam
         am_get, am_blocked, am_will_receive, am_in_bounds, am_claimed, am_tick,
         am_q_set, am_q_remove, am_q_move, am_q_swap, am_q_rot, am_q_flip, am_q_extra, am_q_signal, am_q_send,
         h_log,
+        h_colour,
     };
     if (!init(host)) am_log("  %s refused to load", name);
 }

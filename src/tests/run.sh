@@ -14,6 +14,9 @@
 #   many      tests/many (2.4): more than 20 mod types in one shared pool (variant types): IDs,
 #             arrowmods.ids, names, sprite bytes, atlas, toolbar pages, picking, behaviour per
 #             variant; many_save (Linux only) saves the map and loads it back
+#   inputs    a.inputs (Lua, JS, Python) and the only_one mod
+#   tooltip   the game's own toolbar tooltip for mod types, plain and variant IDs (Linux only)
+#   colours   colour names and numbers, what reaches the shader, white lamps, the lamp menu
 #   sandbox   tests/sandbox: Lua / Python / JS mods try to escape (files, OS, raw memory, native
 #             code); every attempt must fail. A native plugin not in arrowmods-trust.txt must not load.
 set -u
@@ -70,12 +73,23 @@ grep -E "^\[|variant types|^toolbar:|left out|picture slots" "$WORK/many/arrowmo
 cat "$WORK/many/arrowmods.ids" >> "$WORK/many_log.txt"; check many_log "$WORK/many_log.txt"
 rm -rf "$WORK/many2"; mkdir -p "$WORK/many2"; cp -r tests/many/. "$WORK/many2/"
 lin "$WORK/many2" AM_EXTRA=1 AM_MANY=1 AM_MANYSAVE=1 | clean | grep -v "load_preview out" | sed -n '/^== save and load/,$p' > "$WORK/many_save.txt"; check many_save "$WORK/many_save.txt"
+mkdir -p "$WORK/in/mods"; cp tests/inputs/* "$WORK/in/mods/"; cp -r mods/only_one mods/greenarrows "$WORK/in/mods/"
+lin "$WORK/in" AM_EXTRA=1 AM_INPUTS=1 | clean > "$WORK/inputs.txt"; check inputs "$WORK/inputs.txt"
+lin "$WORK/in" AM_EXTRA=1 AM_TOOLTIP=1 | clean > "$WORK/tooltip.txt"
+mkdir -p "$WORK/tipv"; cp -r "$WORK/in/mods" "$WORK/tipv/"; cp "$WORK/var/arrowmods.ids" "$WORK/tipv/"
+grep old: "$WORK/var/arrowmods.ids" > "$WORK/tipv/arrowmods.ids"
+lin "$WORK/tipv" AM_EXTRA=1 AM_TOOLTIP=1 | clean >> "$WORK/tooltip.txt"; check tooltip "$WORK/tooltip.txt"
+mkdir -p "$WORK/col/mods"; cp tests/colours/* "$WORK/col/mods/"
+lin "$WORK/col" AM_EXTRA=1 AM_COLOURS=1 | clean > "$WORK/colours.txt"
+grep -E "^\[[abc]_" "$WORK/col/arrowmods.log" >> "$WORK/colours.txt"; check colours "$WORK/colours.txt"
 # sandbox: escapes logged by the test mods, plus the untrusted native plugin (same e_native)
 mkdir -p "$WORK/sb/mods"; cp -r tests/sandbox/. "$WORK/sb/mods/"; cp -r tests/mods/e_native "$WORK/sb/mods/"
 rm -f "$WORK/sb/mods/e_native/plugin.dll" "$WORK/sb/mods/e_native/plugin.cpp"
 lin "$WORK/sb" >/dev/null
 grep -E "SB |e_native|native plugin|not loaded|sandbox" "$WORK/sb/arrowmods.log" | clean > "$WORK/sandbox.txt"
 check sandbox "$WORK/sandbox.txt"
+
+[ -n "${KEEP_WGSL:-}" ] && { mkdir -p "$KEEP_WGSL/lin" "$KEEP_WGSL/win"; cp "$WORK/col"/colour_*.wgsl "$KEEP_WGSL/lin/"; }
 
 if [ $win = 1 ]; then
     winrun() {  # winrun <mods src dir or empty> <out> [env...]
@@ -93,8 +107,12 @@ if [ $win = 1 ]; then
     winrun "$WORK/green/mods" "$WORK/w_extra.txt" AM_EXTRA=1
     mkdir -p "$WORK/wapi"; cp -r tests/mods/. mods/greenarrows "$WORK/wapi/"; rm -f "$WORK/wapi/e_native/plugin.so" "$WORK/wapi/e_native/plugin.cpp"
     winrun "$WORK/wapi" "$WORK/w_api2.txt" AM_EXTRA=1 AM_API2=1
+    winrun "$WORK/in/mods" "$WORK/w_inputs.txt" AM_EXTRA=1 AM_INPUTS=1
+    winrun "$WORK/col/mods" "$WORK/w_colours.txt" AM_EXTRA=1 AM_COLOURS=1
+    grep -q "patched 1" "$WORK/w_colours.txt" && grep -q "clamp: 0.0,15.0" "$WORK/w_colours.txt" && grep -q "lamp menu: built 1, 9 buttons added" "$WORK/w_colours.txt" && grep -q "wall menu: built 1, 0 buttons added" "$WORK/w_colours.txt" && diff -q <(grep "^lamps" "$WORK/colours.txt") <(grep "^lamps" "$WORK/w_colours.txt") >/dev/null && echo "ok    win colours" || { echo "FAIL  win colours"; fail=1; }
+    [ -n "${KEEP_WGSL:-}" ] && cp "$WORK/win"/colour_*.wgsl "$KEEP_WGSL/win/"
     winrun "$SRC/tests/many/mods" "$WORK/w_many.txt" AM_EXTRA=1 AM_MANY=1 AM_IDS_SEED=1
-    for s in main extra api2 many; do
+    for s in main extra api2 inputs many; do
         if diff -q "$WORK/$s.txt" "$WORK/w_$s.txt" >/dev/null; then echo "ok    win $s (== Linux)"
         else echo "FAIL  win $s"; diff "$WORK/$s.txt" "$WORK/w_$s.txt" | head -10; fail=1; fi
     done
