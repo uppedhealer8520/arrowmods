@@ -240,7 +240,6 @@ table above (`host->move(...)` etc.); see the comments in `am_plugin.h`.
 
 - `greenarrows/main.lua`: the whole green and wireless rows written as a mod. It matches the
   old built-in code tick for tick (checked in the test harness).
-- `only_one/main.py`: a short Python gate using `a.inputs`: on when exactly one input is on.
 
 Delete or rename a mod's folder to turn it off. Names starting with `.` are skipped.
 

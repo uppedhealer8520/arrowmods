@@ -7,7 +7,6 @@
 - The lamp menu has all 15 colours, and the lamp's centre dot shows them.
 - White lamps light up (and bloom in Bright mode). A detector now sees a lit white lamp, as it
   already saw coloured ones.
-- `only_one` is bundled: a gate that is on when exactly one input is on.
 - Signal colours 7 and above used to show as purple; they are now the colours above (15 and
   above is grey). Without arrowmods, lamps painted with a new colour show magenta.
 - Mods can read `a.inputs`, the number of signals coming into an arrow this tick.

@@ -338,7 +338,7 @@ static void many(void) {
     if (getenv("AM_MANYSAVE")) { printf("== save and load back (variants are kept)\n"); save_reload(0); }
 }
 
-// ---- a.inputs and the only_one mod (AM_INPUTS=1) with mods/only_one and the probes in tests/inputs.
+// ---- a.inputs and the only_one mod (AM_INPUTS=1) with tests/compat/only_one and the probes in tests/inputs.
 // A target at (1,y) faces right; feeders point into it from the left, below and above.
 static void feeders(int y, int target) {
     put(1, y, target, 1); put(2, y, T_NORMAL, 1);

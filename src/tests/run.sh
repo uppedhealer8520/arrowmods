@@ -14,7 +14,7 @@
 #   many      tests/many (2.4): more than 20 mod types in one shared pool (variant types): IDs,
 #             arrowmods.ids, names, sprite bytes, atlas, toolbar pages, picking, behaviour per
 #             variant; many_save (Linux only) saves the map and loads it back
-#   inputs    a.inputs (Lua, JS, Python) and the only_one mod
+#   inputs    a.inputs (Lua, JS, Python) and the only_one test mod
 #   tooltip   the game's own toolbar tooltip for mod types, plain and variant IDs (Linux only)
 #   colours   colour names and numbers, what reaches the shader, white lamps, the lamp menu
 #   sandbox   tests/sandbox: Lua / Python / JS mods try to escape (files, OS, raw memory, native
@@ -73,7 +73,7 @@ grep -E "^\[|variant types|^toolbar:|left out|picture slots" "$WORK/many/arrowmo
 cat "$WORK/many/arrowmods.ids" >> "$WORK/many_log.txt"; check many_log "$WORK/many_log.txt"
 rm -rf "$WORK/many2"; mkdir -p "$WORK/many2"; cp -r tests/many/. "$WORK/many2/"
 lin "$WORK/many2" AM_EXTRA=1 AM_MANY=1 AM_MANYSAVE=1 | clean | grep -v "load_preview out" | sed -n '/^== save and load/,$p' > "$WORK/many_save.txt"; check many_save "$WORK/many_save.txt"
-mkdir -p "$WORK/in/mods"; cp tests/inputs/* "$WORK/in/mods/"; cp -r mods/only_one mods/greenarrows "$WORK/in/mods/"
+mkdir -p "$WORK/in/mods"; cp tests/inputs/* "$WORK/in/mods/"; cp -r tests/compat/only_one mods/greenarrows "$WORK/in/mods/"
 lin "$WORK/in" AM_EXTRA=1 AM_INPUTS=1 | clean > "$WORK/inputs.txt"; check inputs "$WORK/inputs.txt"
 lin "$WORK/in" AM_EXTRA=1 AM_TOOLTIP=1 | clean > "$WORK/tooltip.txt"
 mkdir -p "$WORK/tipv"; cp -r "$WORK/in/mods" "$WORK/tipv/"; cp "$WORK/var/arrowmods.ids" "$WORK/tipv/"
