@@ -396,6 +396,67 @@ static void inputs(void) {
     for (int t = 0; t < 4; t++) { if (t == 1) g_add_in(M, 40, 0, 0); step(); show(t, D, 2); }
 }
 
+
+// ---- notgates and spreader mods (AM_NOTGATES=1) with src/mods/notgates and src/mods/spreader.
+// Gates: same layout as the only_one test (target at (1,y), feeders left, below, above).
+// Spreaders: nets of spreader arrows fed by a normal arrow; checks same-tick lighting, the
+// 16-step limit, a source in the middle, no feedback into the feeding arrow, no diagonal links.
+static void notgates(void) {
+    int nand = am_type_lookup("notgates:nand"), xnor = am_type_lookup("notgates:xnor");
+    int spr = am_type_lookup("spreader:spreader");
+    printf("ids found: %d\n", nand && xnor && spr);
+    for (int i = 0; i < 3; i++) step();
+    for (int n = 0; n <= 3; n++) { feeders(n * 5, nand); feeders(20 + n * 5, xnor); }
+    for (int i = 0; i < 3; i++) step();
+    for (int k = 0; k < 2; k++) for (int n = 0; n <= 3; n++) {
+        int y = (k ? 20 : 0) + n * 5;
+        const int c[][2] = { { 1, y }, { 2, y } };
+        printf("== %s with %d input(s)\n", k ? "xnor" : "nand", n);
+        for (int t = 0; t < 5; t++) { if (t == 1) feed(y, n); step(); show(t, c, 2); }
+    }
+    // S1: five spreaders in a row fed from the left; an output arrow above the last one
+    for (int x = 0; x < 5; x++) put(x, 50, spr, 0);
+    put(-1, 50, T_NORMAL, 1); put(4, 49, T_NORMAL, 0); put(2, 51, T_NORMAL, 0);
+    // S2: twenty spreaders in a row, fed at one end: cells 0..16 light, 17.. stay off
+    for (int x = 0; x < 20; x++) put(x, 60, spr, 0);
+    put(-1, 60, T_NORMAL, 1);
+    // S3: forty-one in a row, fed in the middle from below: 20 +- 16
+    for (int x = 0; x <= 40; x++) put(x, 70, spr, 0);
+    put(20, 71, T_NORMAL, 0);
+    // S4: a gap breaks the net
+    for (int x = 0; x < 3; x++) put(x, 80, spr, 0);
+    for (int x = 4; x < 7; x++) put(x, 80, spr, 0);
+    put(-1, 80, T_NORMAL, 1);
+    // S5: a diagonal neighbour is not connected
+    put(0, 90, spr, 0); put(1, 91, spr, 0); put(-1, 90, T_NORMAL, 1);
+    for (int i = 0; i < 3; i++) step();
+    {
+        const int c[][2] = { { -1, 50 }, { 0, 50 }, { 2, 50 }, { 4, 50 }, { 4, 49 }, { 2, 51 } };
+        printf("== spreader row of 5 (the feeding arrow at -1 must light once)\n");
+        for (int t = 0; t < 8; t++) { if (t == 1) g_add_in(M, -1, 50, 0); step(); show(t, c, 6); }
+    }
+    {
+        const int c[][2] = { { 0, 60 }, { 8, 60 }, { 16, 60 }, { 17, 60 }, { 19, 60 } };
+        printf("== spreader row of 20, fed at the end\n");
+        for (int t = 0; t < 5; t++) { if (t == 1) g_add_in(M, -1, 60, 0); step(); show(t, c, 5); }
+    }
+    {
+        const int c[][2] = { { 3, 70 }, { 4, 70 }, { 20, 70 }, { 36, 70 }, { 37, 70 } };
+        printf("== spreader row of 41, fed in the middle\n");
+        for (int t = 0; t < 5; t++) { if (t == 1) g_add_in(M, 20, 71, 0); step(); show(t, c, 5); }
+    }
+    {
+        const int c[][2] = { { 0, 80 }, { 2, 80 }, { 4, 80 }, { 6, 80 } };
+        printf("== spreader row with a gap\n");
+        for (int t = 0; t < 5; t++) { if (t == 1) g_add_in(M, -1, 80, 0); step(); show(t, c, 4); }
+    }
+    {
+        const int c[][2] = { { 0, 90 }, { 1, 91 } };
+        printf("== spreaders touching only at a corner\n");
+        for (int t = 0; t < 5; t++) { if (t == 1) g_add_in(M, -1, 90, 0); step(); show(t, c, 2); }
+    }
+}
+
 // ---- toolbar tooltips (AM_TOOLTIP=1, Linux build only): the game's own arrow_tooltip::text_for_arrow,
 // which returns None (no tooltip at all) unless the type has both a name and an "activates" line.
 #define VA_TEXT_FOR_ARROW 0x4754df0
@@ -483,6 +544,7 @@ static void extra(void) {
     if (getenv("AM_API2")) { api2(); return; }
     if (getenv("AM_MANY")) { many(); return; }
     if (getenv("AM_INPUTS")) { inputs(); return; }
+    if (getenv("AM_NOTGATES")) { notgates(); return; }
     if (getenv("AM_TOOLTIP")) { tooltip(); return; }
     if (getenv("AM_COLOURS")) { colours(); return; }
     for (int i = 0; i < 3; i++) step();

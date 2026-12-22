@@ -1,0 +1,82 @@
+ids found: 1
+== nand with 0 input(s)
+t0   | (1,0) t44 r1 s3 e0   | (2,0) t1  r1 s1 e0  
+t1   | (1,0) t44 r1 s3 e0   | (2,0) t1  r1 s1 e0  
+t2   | (1,0) t44 r1 s3 e0   | (2,0) t1  r1 s1 e0  
+t3   | (1,0) t44 r1 s3 e0   | (2,0) t1  r1 s1 e0  
+t4   | (1,0) t44 r1 s3 e0   | (2,0) t1  r1 s1 e0  
+== nand with 1 input(s)
+t0   | (1,5) t44 r1 s3 e0   | (2,5) t1  r1 s1 e0  
+t1   | (1,5) t44 r1 s3 e0   | (2,5) t1  r1 s1 e0  
+t2   | (1,5) t44 r1 s3 e0   | (2,5) t1  r1 s1 e0  
+t3   | (1,5) t44 r1 s3 e0   | (2,5) t1  r1 s1 e0  
+t4   | (1,5) t44 r1 s3 e0   | (2,5) t1  r1 s1 e0  
+== nand with 2 input(s)
+t0   | (1,10) t44 r1 s3 e0   | (2,10) t1  r1 s1 e0  
+t1   | (1,10) t44 r1 s3 e0   | (2,10) t1  r1 s1 e0  
+t2   | (1,10) t44 r1 s0 e0   | (2,10) t1  r1 s1 e0  
+t3   | (1,10) t44 r1 s3 e0   | (2,10) t1  r1 s0 e0  
+t4   | (1,10) t44 r1 s3 e0   | (2,10) t1  r1 s1 e0  
+== nand with 3 input(s)
+t0   | (1,15) t44 r1 s3 e0   | (2,15) t1  r1 s1 e0  
+t1   | (1,15) t44 r1 s3 e0   | (2,15) t1  r1 s1 e0  
+t2   | (1,15) t44 r1 s0 e0   | (2,15) t1  r1 s1 e0  
+t3   | (1,15) t44 r1 s3 e0   | (2,15) t1  r1 s0 e0  
+t4   | (1,15) t44 r1 s3 e0   | (2,15) t1  r1 s1 e0  
+== xnor with 0 input(s)
+t0   | (1,20) t45 r1 s3 e0   | (2,20) t1  r1 s1 e0  
+t1   | (1,20) t45 r1 s3 e0   | (2,20) t1  r1 s1 e0  
+t2   | (1,20) t45 r1 s3 e0   | (2,20) t1  r1 s1 e0  
+t3   | (1,20) t45 r1 s3 e0   | (2,20) t1  r1 s1 e0  
+t4   | (1,20) t45 r1 s3 e0   | (2,20) t1  r1 s1 e0  
+== xnor with 1 input(s)
+t0   | (1,25) t45 r1 s3 e0   | (2,25) t1  r1 s1 e0  
+t1   | (1,25) t45 r1 s3 e0   | (2,25) t1  r1 s1 e0  
+t2   | (1,25) t45 r1 s0 e0   | (2,25) t1  r1 s1 e0  
+t3   | (1,25) t45 r1 s3 e0   | (2,25) t1  r1 s0 e0  
+t4   | (1,25) t45 r1 s3 e0   | (2,25) t1  r1 s1 e0  
+== xnor with 2 input(s)
+t0   | (1,30) t45 r1 s3 e0   | (2,30) t1  r1 s1 e0  
+t1   | (1,30) t45 r1 s3 e0   | (2,30) t1  r1 s1 e0  
+t2   | (1,30) t45 r1 s3 e0   | (2,30) t1  r1 s1 e0  
+t3   | (1,30) t45 r1 s3 e0   | (2,30) t1  r1 s1 e0  
+t4   | (1,30) t45 r1 s3 e0   | (2,30) t1  r1 s1 e0  
+== xnor with 3 input(s)
+t0   | (1,35) t45 r1 s3 e0   | (2,35) t1  r1 s1 e0  
+t1   | (1,35) t45 r1 s3 e0   | (2,35) t1  r1 s1 e0  
+t2   | (1,35) t45 r1 s0 e0   | (2,35) t1  r1 s1 e0  
+t3   | (1,35) t45 r1 s3 e0   | (2,35) t1  r1 s0 e0  
+t4   | (1,35) t45 r1 s3 e0   | (2,35) t1  r1 s1 e0  
+== spreader row of 5 (the feeding arrow at -1 must light once)
+t0   | (-1,50) t1  r1 s0 e0   | (0,50) t46 r0 s0 e0   | (2,50) t46 r0 s0 e0   | (4,50) t46 r0 s0 e0   | (4,49) t1  r0 s0 e0   | (2,51) t1  r0 s0 e0  
+t1   | (-1,50) t1  r1 s1 e0   | (0,50) t46 r0 s0 e0   | (2,50) t46 r0 s0 e0   | (4,50) t46 r0 s0 e0   | (4,49) t1  r0 s0 e0   | (2,51) t1  r0 s0 e0  
+t2   | (-1,50) t1  r1 s0 e0   | (0,50) t46 r0 s8 e0   | (2,50) t46 r0 s8 e0   | (4,50) t46 r0 s8 e0   | (4,49) t1  r0 s0 e0   | (2,51) t1  r0 s0 e0  
+t3   | (-1,50) t1  r1 s0 e0   | (0,50) t46 r0 s0 e0   | (2,50) t46 r0 s0 e0   | (4,50) t46 r0 s0 e0   | (4,49) t1  r0 s1 e0   | (2,51) t1  r0 s0 e0  
+t4   | (-1,50) t1  r1 s0 e0   | (0,50) t46 r0 s0 e0   | (2,50) t46 r0 s0 e0   | (4,50) t46 r0 s0 e0   | (4,49) t1  r0 s0 e0   | (2,51) t1  r0 s0 e0  
+t5   | (-1,50) t1  r1 s0 e0   | (0,50) t46 r0 s0 e0   | (2,50) t46 r0 s0 e0   | (4,50) t46 r0 s0 e0   | (4,49) t1  r0 s0 e0   | (2,51) t1  r0 s0 e0  
+t6   | (-1,50) t1  r1 s0 e0   | (0,50) t46 r0 s0 e0   | (2,50) t46 r0 s0 e0   | (4,50) t46 r0 s0 e0   | (4,49) t1  r0 s0 e0   | (2,51) t1  r0 s0 e0  
+t7   | (-1,50) t1  r1 s0 e0   | (0,50) t46 r0 s0 e0   | (2,50) t46 r0 s0 e0   | (4,50) t46 r0 s0 e0   | (4,49) t1  r0 s0 e0   | (2,51) t1  r0 s0 e0  
+== spreader row of 20, fed at the end
+t0   | (0,60) t46 r0 s0 e0   | (8,60) t46 r0 s0 e0   | (16,60) t46 r0 s0 e0   | (17,60) t46 r0 s0 e0   | (19,60) t46 r0 s0 e0  
+t1   | (0,60) t46 r0 s0 e0   | (8,60) t46 r0 s0 e0   | (16,60) t46 r0 s0 e0   | (17,60) t46 r0 s0 e0   | (19,60) t46 r0 s0 e0  
+t2   | (0,60) t46 r0 s8 e0   | (8,60) t46 r0 s8 e0   | (16,60) t46 r0 s8 e0   | (17,60) t46 r0 s0 e0   | (19,60) t46 r0 s0 e0  
+t3   | (0,60) t46 r0 s0 e0   | (8,60) t46 r0 s0 e0   | (16,60) t46 r0 s0 e0   | (17,60) t46 r0 s0 e0   | (19,60) t46 r0 s0 e0  
+t4   | (0,60) t46 r0 s0 e0   | (8,60) t46 r0 s0 e0   | (16,60) t46 r0 s0 e0   | (17,60) t46 r0 s0 e0   | (19,60) t46 r0 s0 e0  
+== spreader row of 41, fed in the middle
+t0   | (3,70) t46 r0 s0 e0   | (4,70) t46 r0 s0 e0   | (20,70) t46 r0 s0 e0   | (36,70) t46 r0 s0 e0   | (37,70) t46 r0 s0 e0  
+t1   | (3,70) t46 r0 s0 e0   | (4,70) t46 r0 s0 e0   | (20,70) t46 r0 s0 e0   | (36,70) t46 r0 s0 e0   | (37,70) t46 r0 s0 e0  
+t2   | (3,70) t46 r0 s0 e0   | (4,70) t46 r0 s8 e0   | (20,70) t46 r0 s8 e0   | (36,70) t46 r0 s8 e0   | (37,70) t46 r0 s0 e0  
+t3   | (3,70) t46 r0 s0 e0   | (4,70) t46 r0 s0 e0   | (20,70) t46 r0 s0 e0   | (36,70) t46 r0 s0 e0   | (37,70) t46 r0 s0 e0  
+t4   | (3,70) t46 r0 s0 e0   | (4,70) t46 r0 s0 e0   | (20,70) t46 r0 s0 e0   | (36,70) t46 r0 s0 e0   | (37,70) t46 r0 s0 e0  
+== spreader row with a gap
+t0   | (0,80) t46 r0 s0 e0   | (2,80) t46 r0 s0 e0   | (4,80) t46 r0 s0 e0   | (6,80) t46 r0 s0 e0  
+t1   | (0,80) t46 r0 s0 e0   | (2,80) t46 r0 s0 e0   | (4,80) t46 r0 s0 e0   | (6,80) t46 r0 s0 e0  
+t2   | (0,80) t46 r0 s8 e0   | (2,80) t46 r0 s8 e0   | (4,80) t46 r0 s0 e0   | (6,80) t46 r0 s0 e0  
+t3   | (0,80) t46 r0 s0 e0   | (2,80) t46 r0 s0 e0   | (4,80) t46 r0 s0 e0   | (6,80) t46 r0 s0 e0  
+t4   | (0,80) t46 r0 s0 e0   | (2,80) t46 r0 s0 e0   | (4,80) t46 r0 s0 e0   | (6,80) t46 r0 s0 e0  
+== spreaders touching only at a corner
+t0   | (0,90) t46 r0 s0 e0   | (1,91) t46 r0 s0 e0  
+t1   | (0,90) t46 r0 s0 e0   | (1,91) t46 r0 s0 e0  
+t2   | (0,90) t46 r0 s8 e0   | (1,91) t46 r0 s0 e0  
+t3   | (0,90) t46 r0 s0 e0   | (1,91) t46 r0 s0 e0  
+t4   | (0,90) t46 r0 s0 e0   | (1,91) t46 r0 s0 e0  

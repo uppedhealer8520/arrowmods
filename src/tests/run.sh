@@ -15,6 +15,7 @@
 #             arrowmods.ids, names, sprite bytes, atlas, toolbar pages, picking, behaviour per
 #             variant; many_save (Linux only) saves the map and loads it back
 #   inputs    a.inputs (Lua, JS, Python) and the only_one test mod
+#   notgates  the notgates mod (NAND, XNOR truth tables) and the spreader mod (same-tick nets, 16-step limit)
 #   tooltip   the game's own toolbar tooltip for mod types, plain and variant IDs (Linux only)
 #   colours   colour names and numbers, what reaches the shader, white lamps, the lamp menu
 #   sandbox   tests/sandbox: Lua / Python / JS mods try to escape (files, OS, raw memory, native
@@ -75,6 +76,8 @@ rm -rf "$WORK/many2"; mkdir -p "$WORK/many2"; cp -r tests/many/. "$WORK/many2/"
 lin "$WORK/many2" AM_EXTRA=1 AM_MANY=1 AM_MANYSAVE=1 | clean | grep -v "load_preview out" | sed -n '/^== save and load/,$p' > "$WORK/many_save.txt"; check many_save "$WORK/many_save.txt"
 mkdir -p "$WORK/in/mods"; cp tests/inputs/* "$WORK/in/mods/"; cp -r tests/compat/only_one mods/greenarrows "$WORK/in/mods/"
 lin "$WORK/in" AM_EXTRA=1 AM_INPUTS=1 | clean > "$WORK/inputs.txt"; check inputs "$WORK/inputs.txt"
+mkdir -p "$WORK/ng/mods"; cp -r mods/notgates mods/spreader "$WORK/ng/mods/"
+lin "$WORK/ng" AM_EXTRA=1 AM_NOTGATES=1 | clean > "$WORK/notgates.txt"; check notgates "$WORK/notgates.txt"
 lin "$WORK/in" AM_EXTRA=1 AM_TOOLTIP=1 | clean > "$WORK/tooltip.txt"
 mkdir -p "$WORK/tipv"; cp -r "$WORK/in/mods" "$WORK/tipv/"; cp "$WORK/var/arrowmods.ids" "$WORK/tipv/"
 grep old: "$WORK/var/arrowmods.ids" > "$WORK/tipv/arrowmods.ids"
