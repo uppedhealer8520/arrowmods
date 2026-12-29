@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.6 (2026-12-29)
+
+- Much faster per-tick simulation for maps with many mod arrows. The per-arrow tick dispatch was
+  the bulk of arrowmods' cost; three changes, all behaviour-preserving (full harness suite passes):
+  - Lua `tick`/`late` no longer rebuild the arrow with 11 field writes per call. The arrow's
+    `x, y, powered, …` and the `front`/`back` methods are now resolved on demand from the live
+    arrow, so the common "read one field and return" callback costs one lookup, not eleven writes.
+  - The chunk-lookup cache is no longer reset after every callback: mod edits are queued and applied
+    only after the callback loop, so the map is stable during it and the cache stays warm.
+  - New opt-in `tick_powered` type flag: skip the `tick` callback for arrows that aren't powered
+    (glow and send rules still run). The bundled green Piston, Swap, Rotator and Mirror use it.
+  Harness (100×100 green-arrow grid): idle per-tick mod cost 1450 µs → 400 µs (~3.6×).
+
 ## 2.5 (2026-12-20)
 
 - Nine new glow colours (white, cyan, pink, lime, maroon, navy, purple, brown, grey), 15 in all:

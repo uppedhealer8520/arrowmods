@@ -54,6 +54,7 @@ typedef struct {
     const char *key, *name, *desc;
     int glow;               // signal colour shown while powered: 0 = none, 1..255 (AM_GLOW_GREEN = 4 is the default)
     int toolbar;            // put it in the "Mods" toolbar row
+    int tick_powered;       // 2.6: only call tick when the arrow is powered (glow + sends still run)
     AmCb tick, late;
     const char *when;       // tooltip "Activates:" line (desc is "On activation:"), may be NULL
 } AmDef;

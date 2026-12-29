@@ -27,9 +27,11 @@ static int h_define(const AmTypeDesc *td) {
     char err[256];
     if (!td || td->size < offsetof(AmTypeDesc, user) + sizeof td->user) { am_log("  [%s] define: AmTypeDesc too small", am_mod_name()); return 0; }
     AmDef d = { td->type, td->key, td->name, td->desc, native_glow(td), td->toolbar < 0 ? 1 : !!td->toolbar,
+                0,
                 td->tick ? (AmCb){ AM_NATIVE, -1, (void *)td->tick, td->user } : AM_NOCB,
                 td->late ? (AmCb){ AM_NATIVE, -1, (void *)td->late, td->user } : AM_NOCB };
     if (td->size >= offsetof(AmTypeDesc, when) + sizeof td->when) d.when = td->when;
+    if (td->size >= offsetof(AmTypeDesc, tick_powered) + sizeof td->tick_powered) d.tick_powered = td->tick_powered;
     int id = am_define(&d, err, sizeof err);
     if (!id) FAIL("define");
     if (td->sprite) {

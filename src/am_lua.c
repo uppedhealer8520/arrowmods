@@ -11,6 +11,7 @@
 static lua_State *L;
 static char cur_dir[4096];          // folder of the mod being loaded (sprite paths are relative to it)
 static int arrow_ref = LUA_NOREF;   // the table passed to tick callbacks (reused)
+static const AmArrow *cur_arrow;    // the arrow the running tick/late callback is for (lazy fields)
 
 #define MAX_ERRORS 10
 static int errors[4096];            // per callback ref: errors so far (disabled after MAX_ERRORS)
@@ -44,7 +45,7 @@ static const char *str_field(lua_State *s, int idx, const char *k) {
 // arrows.define{ key = "name" | type = 1..43, name, desc, glow, toolbar, sprite, rules, tick, late } -> id
 static int l_define(lua_State *s) {
     luaL_checktype(s, 1, LUA_TTABLE);
-    AmDef d = { 0, NULL, NULL, NULL, AM_GLOW_GREEN, 1, AM_NOCB, AM_NOCB };
+    AmDef d = { 0, NULL, NULL, NULL, AM_GLOW_GREEN, 1, 0, AM_NOCB, AM_NOCB };
     lua_getfield(s, 1, "type");    d.type = (int)luaL_optinteger(s, -1, 0); lua_pop(s, 1);
     d.key = str_field(s, 1, "key"); d.name = str_field(s, 1, "name"); d.desc = str_field(s, 1, "desc");
     d.when = str_field(s, 1, "when");
@@ -52,6 +53,7 @@ static int l_define(lua_State *s) {
                                    else if (!lua_isnil(s, -1)) d.glow = lua_toboolean(s, -1) ? AM_GLOW_GREEN : 0;
     lua_pop(s, 1);
     lua_getfield(s, 1, "toolbar"); if (!lua_isnil(s, -1)) d.toolbar = lua_toboolean(s, -1); lua_pop(s, 1);
+    lua_getfield(s, 1, "tick_powered"); d.tick_powered = lua_toboolean(s, -1); lua_pop(s, 1);
     d.tick = fn_field(s, 1, "tick");
     d.late = fn_field(s, 1, "late");
     char err[256];
@@ -180,20 +182,56 @@ static int l_front(lua_State *s) {
     lua_pushinteger(s, x + DIRS[r][0] * d); lua_pushinteger(s, y + DIRS[r][1] * d);
     return 2;
 }
-// a:front([dist]) on the arrow table passed to tick
+// a:front([dist]) / a:back([dist]) on the arrow passed to tick. The arrow's x/y/rot come straight
+// from the current AmArrow (the arrow table carries no fields of its own any more; see am_lua_tick).
 static int l_arrow_front(lua_State *s) {
-    luaL_checktype(s, 1, LUA_TTABLE);
-    lua_getfield(s, 1, "x"); lua_getfield(s, 1, "y"); lua_getfield(s, 1, "rot");
-    int x = (int)lua_tointeger(s, -3), y = (int)lua_tointeger(s, -2), r = (int)lua_tointeger(s, -1) & 3, d = optint(s, 2, 1);
-    lua_pushinteger(s, x + DIRS[r][0] * d); lua_pushinteger(s, y + DIRS[r][1] * d);
+    const AmArrow *a = cur_arrow; if (!a) return luaL_error(s, "arrow:front: no current arrow");
+    int r = a->rot & 3, d = optint(s, 2, 1);
+    lua_pushinteger(s, a->x + DIRS[r][0] * d); lua_pushinteger(s, a->y + DIRS[r][1] * d);
     return 2;
 }
 static int l_arrow_back(lua_State *s) {
-    luaL_checktype(s, 1, LUA_TTABLE);
-    lua_getfield(s, 1, "x"); lua_getfield(s, 1, "y"); lua_getfield(s, 1, "rot");
-    int x = (int)lua_tointeger(s, -3), y = (int)lua_tointeger(s, -2), r = (int)lua_tointeger(s, -1) & 3, d = optint(s, 2, 1);
-    lua_pushinteger(s, x - DIRS[r][0] * d); lua_pushinteger(s, y - DIRS[r][1] * d);
+    const AmArrow *a = cur_arrow; if (!a) return luaL_error(s, "arrow:back: no current arrow");
+    int r = a->rot & 3, d = optint(s, 2, 1);
+    lua_pushinteger(s, a->x - DIRS[r][0] * d); lua_pushinteger(s, a->y - DIRS[r][1] * d);
     return 2;
+}
+// __index for the reused arrow table: resolve a.x / a.powered / ... lazily from cur_arrow (so the
+// common "read one field and return" callback costs one C call instead of eleven setfields a tick),
+// and hand back the front/back methods. Unknown keys are nil, as a plain field read would be.
+static int l_arrow_index(lua_State *s) {
+    const AmArrow *a = cur_arrow;
+    size_t n; const char *k = lua_tolstring(s, 2, &n);
+    if (!k || !a) { lua_pushnil(s); return 1; }
+    switch (n) {
+    case 1:
+        if (k[0] == 'x') { lua_pushinteger(s, a->x); return 1; }
+        if (k[0] == 'y') { lua_pushinteger(s, a->y); return 1; }
+        break;
+    case 3:
+        if (!memcmp(k, "rot", 3)) { lua_pushinteger(s, a->rot); return 1; }
+        if (!memcmp(k, "hit", 3)) { lua_pushboolean(s, a->hit); return 1; }
+        break;
+    case 4:
+        if (!memcmp(k, "type", 4)) { lua_pushinteger(s, a->type); return 1; }
+        if (!memcmp(k, "flip", 4)) { lua_pushboolean(s, a->flip); return 1; }
+        if (!memcmp(k, "tick", 4)) { lua_pushinteger(s, a->tick); return 1; }
+        if (!memcmp(k, "back", 4)) { lua_pushcfunction(s, l_arrow_back); return 1; }
+        break;
+    case 5:
+        if (!memcmp(k, "extra", 5)) { lua_pushinteger(s, a->extra); return 1; }
+        if (!memcmp(k, "front", 5)) { lua_pushcfunction(s, l_arrow_front); return 1; }
+        break;
+    case 6:
+        if (!memcmp(k, "signal", 6)) { lua_pushinteger(s, a->signal); return 1; }
+        if (!memcmp(k, "inputs", 6)) { lua_pushinteger(s, a->inputs); return 1; }
+        break;
+    case 7:
+        if (!memcmp(k, "powered", 7)) { lua_pushboolean(s, a->powered); return 1; }
+        break;
+    }
+    lua_pushnil(s);
+    return 1;
 }
 
 static int l_log(lua_State *s) {
@@ -266,13 +304,11 @@ static void init_state(void) {
     lua_pushinteger(L, AM_API_VERSION); lua_setfield(L, -2, "API");
     lua_setglobal(L, "arrows");
 
-    // the reused arrow table, with methods a:front(d) and a:back(d)
+    // the reused arrow table: it carries no fields; its metatable __index resolves a.x / a.powered
+    // / ... and the front/back methods lazily from cur_arrow (see l_arrow_index and am_lua_tick).
     lua_newtable(L);
     lua_newtable(L);
-    lua_newtable(L);
-    lua_pushcfunction(L, l_arrow_front); lua_setfield(L, -2, "front");
-    lua_pushcfunction(L, l_arrow_back);  lua_setfield(L, -2, "back");
-    lua_setfield(L, -2, "__index");
+    lua_pushcfunction(L, l_arrow_index); lua_setfield(L, -2, "__index");
     lua_setmetatable(L, -2);
     arrow_ref = luaL_ref(L, LUA_REGISTRYINDEX);
 }
@@ -316,18 +352,10 @@ AM_HIDDEN void am_lua_tick(int ref, const AmArrow *a) {
     lua_pushcfunction(L, traceback);
     lua_rawgeti(L, LUA_REGISTRYINDEX, ref);
     lua_rawgeti(L, LUA_REGISTRYINDEX, arrow_ref);
-    lua_pushinteger(L, a->x);      lua_setfield(L, -2, "x");
-    lua_pushinteger(L, a->y);      lua_setfield(L, -2, "y");
-    lua_pushinteger(L, a->type);   lua_setfield(L, -2, "type");
-    lua_pushinteger(L, a->rot);    lua_setfield(L, -2, "rot");
-    lua_pushboolean(L, a->flip);   lua_setfield(L, -2, "flip");
-    lua_pushinteger(L, a->extra);  lua_setfield(L, -2, "extra");
-    lua_pushinteger(L, a->signal); lua_setfield(L, -2, "signal");
-    lua_pushboolean(L, a->powered);lua_setfield(L, -2, "powered");
-    lua_pushboolean(L, a->hit);    lua_setfield(L, -2, "hit");
-    lua_pushinteger(L, a->inputs); lua_setfield(L, -2, "inputs");
-    lua_pushinteger(L, a->tick);   lua_setfield(L, -2, "tick");
+    const AmArrow *saved = cur_arrow;   // nested calls (a callback that itself ticks) restore it
+    cur_arrow = a;
     if (lua_pcall(L, 1, 0, top + 1) != LUA_OK) report(ref, "tick");
+    cur_arrow = saved;
     lua_settop(L, top);
 }
 

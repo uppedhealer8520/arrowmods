@@ -91,7 +91,7 @@ static JSValue j_define(JSContext *c, JSValueConst this_val, int argc, JSValueCo
     (void)this_val;
     if (argc < 1 || !JS_IsObject(argv[0])) return JS_ThrowTypeError(c, "arrows.define: expects an object");
     JSValueConst o = argv[0];
-    AmDef d = { 0, NULL, NULL, NULL, AM_GLOW_GREEN, 1, AM_NOCB, AM_NOCB };
+    AmDef d = { 0, NULL, NULL, NULL, AM_GLOW_GREEN, 1, 0, AM_NOCB, AM_NOCB };
     if (get_int_prop(c, o, "type", 0, &d.type)) return JS_EXCEPTION;
     const char *key = str_prop(c, o, "key"), *name = str_prop(c, o, "name"), *desc = str_prop(c, o, "desc");
     const char *when = str_prop(c, o, "when");
@@ -103,6 +103,7 @@ static JSValue j_define(JSContext *c, JSValueConst this_val, int argc, JSValueCo
         JS_FreeValue(c, gv);
     }
     d.toolbar = get_bool_prop(c, o, "toolbar", 1);
+    d.tick_powered = get_bool_prop(c, o, "tick_powered", 0);
     d.tick = fn_prop(c, o, "tick");
     d.late = fn_prop(c, o, "late");
     char err[256];

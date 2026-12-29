@@ -50,7 +50,7 @@
 #define STB_IMAGE_IMPLEMENTATION
 #include "stb_image.h"
 
-#define AM_VERSION "2.5"
+#define AM_VERSION "2.6"
 
 enum { T_NORMAL = 1, T_PROJECTILE = 31, T_DETECTOR = 32, T_SCRIPT = 33, T_MESSAGE = 34, T_FLASH = 35,
        T_PISTON = 36, T_SWAP = 37, T_ROTATOR = 38, T_MIRROR = 39, T_RECEIVER = 40, T_SENDER = 41 };
@@ -59,6 +59,7 @@ enum { T_NORMAL = 1, T_PROJECTILE = 31, T_DETECTOR = 32, T_SCRIPT = 33, T_MESSAG
 enum { K_NONE = 0, K_SCRIPT = 2 };
 typedef struct {
     uint8_t kind, glow, toolbar;
+    uint8_t tick_powered;   // skip the tick callback when the arrow is not powered (opt-in, 2.6+)
     AmCb tick, late;        // per-arrow callbacks (phase 3 and phase 5)
     char name[48], mod[64], key[48], desc[256], when[256];
 } TypeDef;
@@ -1012,7 +1013,13 @@ static void dump_cell(const char *tag, void *map, int32_t x, int32_t y) {
           *(uint16_t *)(ch + 0x2d28 + idx * 2), *(uint16_t *)(ch + 0x2f28 + idx * 2), *(uint16_t *)(ch + 0x4468 + idx * 2),
           ch[0x5186], ch[0x5187], ch[0x518a]);
 }
+static uint64_t now_ns(void);
+static uint64_t prof_refresh, prof_inputs, prof_dispatch, prof_apply;   // phase breakdown (debug >= 3)
+
+static uint64_t prof_edits;
 static void apply_edits(void *map, uint32_t tick) {
+    uint64_t ap0 = debug >= 3 ? now_ns() : 0;
+    if (debug >= 3) prof_edits += eqn;
     for (size_t i = 0; i < eqn; i++) {
         Edit *e = &eq[i];
         memo_reset();
@@ -1063,6 +1070,7 @@ static void apply_edits(void *map, uint32_t tick) {
     }
     eqn = 0;
     memo_reset();
+    if (debug >= 3) prof_apply += now_ns() - ap0;
 }
 
 // Callback dispatch: Lua, JS or native.
@@ -1098,8 +1106,11 @@ static void pre_tick(void *map) {
     apply_rule_patches();
     MapSt *m = map_get(map);
     if (m->rules_gen != rules_gen) { *((uint8_t *)map + MAP_REBUILD) = 1; m->rules_gen = rules_gen; }
+    uint64_t pr0 = debug >= 3 ? now_ns() : 0;
     refresh(m);
+    if (debug >= 3) prof_refresh += now_ns() - pr0;
     uint32_t tk = ++m->tick;
+    uint64_t pi0 = debug >= 3 ? now_ns() : 0;
     for (size_t i = 0; i < m->n; i++) {
         Pos p = m->g[i];
         St *s = p.s;
@@ -1110,6 +1121,7 @@ static void pre_tick(void *map) {
         s->ptick = tk;
         if (debug >= 2 && s->powered) logf_("t%u map %p powered type %d at (%d,%d)%s\n", tk, map, s->type, p.x, p.y, s->push_tick == tk ? " (sent)" : "");
     }
+    if (debug >= 3) prof_inputs += now_ns() - pi0;
 }
 
 // After the engine ran tick N: glow, soft sends and the tick callbacks (all reading the state as
@@ -1123,6 +1135,7 @@ static void post_tick(void *map) {
     size_t ng = m->n;
     cur_map = map; cur_tick = m->tick;
     claims_reset();
+    uint64_t pd0 = debug >= 3 ? now_ns() : 0;
     for (size_t i = 0; i < ng; i++) {
         Pos p = m->g[i];
         St *s = p.s;
@@ -1139,13 +1152,16 @@ static void post_tick(void *map) {
                 for (int k = 0; k < soft_rule[L].n; k++)
                     q_push(Q_SEND, p.x + CODE_OFF[code[k]][0], p.y + CODE_OFF[code[k]][1], 0, 0, 0, 0);
             }
-            if (has_cb(&d->tick)) {
+            if (has_cb(&d->tick) && !(d->tick_powered && !s->powered)) {
                 AmArrow a = { p.x, p.y, L, rot, flip, rec_extra(r), r[R_SIGNAL], s->powered, m->tick, s->hit_tick == m->tick, s->inputs };
                 call_arrow(&d->tick, &a);
-                memo_reset();
+                // No memo_reset here: mod edits are queued (apply_edits, after this loop), so the
+                // map structure is unchanged during the loop and the chunk cache stays valid.
+                // (am_blocked and apply_edits still reset where structure can actually change.)
             }
         }
     }
+    if (debug >= 3) prof_dispatch += now_ns() - pd0;
     for (int i = 0; i < ngcb; i++) { call_global(&gcb[i], m->tick); memo_reset(); }
     cur_map = NULL;
 
@@ -1172,7 +1188,7 @@ static void post_tick(void *map) {
                           s->ptick == m->tick ? s->powered : 0, m->tick, s->hit_tick == m->tick,
                           s->ptick == m->tick ? s->inputs : 0 };
             call_arrow(&d->late, &a);
-            memo_reset();
+            // see the tick loop above: queued edits mean the cache stays valid here too
         }
         for (int i = 0; i < nlcb; i++) { call_global(&lcb[i], m->tick); memo_reset(); }
         cur_map = NULL;
@@ -1212,7 +1228,14 @@ static void *tick(int v, void *map, void *a2, void *a3, void *a4, void *a5, void
         if (prof_n == 2000 || t3 - prof_t > 5000000000ull) {
             logf_("mod cost: %.2f us per tick, game tick %.2f us (avg of %llu)\n", prof_ns / 1000.0 / prof_n,
                   prof_game / 1000.0 / prof_n, (unsigned long long)prof_n);
+            // Note: at debug >= 2 the per-powered and per-edit logf_/dump_cell calls below run
+            // inside these phases, so inputs and apply read far higher than at debug 0. The honest
+            // end-to-end figure is the harness AM_BENCH wall-clock, which never logs.
+            if (debug >= 3)
+                logf_("  phases: refresh %.2f us, inputs %.2f us, dispatch %.2f us, apply %.2f us (%.1f edits/tick)\n",
+                      prof_refresh / 1000.0 / prof_n, prof_inputs / 1000.0 / prof_n, prof_dispatch / 1000.0 / prof_n, prof_apply / 1000.0 / prof_n, (double)prof_edits / prof_n);
             prof_ns = prof_game = prof_n = 0; prof_t = t3;
+            prof_refresh = prof_inputs = prof_dispatch = prof_apply = prof_edits = 0;
         }
     }
     return ret;
@@ -2015,6 +2038,7 @@ HIDDEN int am_define(const AmDef *d, char *err, size_t errn) {
     if (t->kind == K_SCRIPT) logf_("  note: %s redefines type %d (was defined by %s)\n", loading_mod, type, t->mod);
     else if (type >= AM_FIRST_MOD) host_live[L_host(type)]++;
     t->kind = K_SCRIPT; t->glow = (uint8_t)d->glow; t->toolbar = (uint8_t)!!d->toolbar;
+    t->tick_powered = (uint8_t)!!d->tick_powered;
     t->tick = d->tick; t->late = d->late;
     snprintf(t->name, sizeof t->name, "%s", d->name ? d->name : "");
     snprintf(t->desc, sizeof t->desc, "%s", d->desc ? d->desc : "");

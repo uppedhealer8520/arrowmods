@@ -94,7 +94,7 @@ static bool f_define(int argc, py_Ref argv) {
     PY_CHECK_ARGC(1);
     py_Ref d = py_arg(0);
     if (!py_isdict(d)) return TypeError("arrows.define: expects keyword arguments or a dict");
-    AmDef def = { 0, NULL, NULL, NULL, AM_GLOW_GREEN, 1, AM_NOCB, AM_NOCB };
+    AmDef def = { 0, NULL, NULL, NULL, AM_GLOW_GREEN, 1, 0, AM_NOCB, AM_NOCB };
     py_Ref v, sprite = NULL, rules = NULL, tick = NULL, late = NULL;
     int base = 0;   // temporaries pushed by dict_get, popped at the end
 #define GET(k, var) if (!dict_get(d, k, &var)) { py_shrink(base); return false; } if (var) base++
@@ -105,6 +105,7 @@ static bool f_define(int argc, py_Ref argv) {
     GET("when", v);  if (v && py_isstr(v)) def.when = py_tostr(v);
     GET("glow", v);  if (v && !py_isnone(v)) def.glow = (py_isint(v) && !py_isbool(v)) ? (int)py_toint(v) : truthy(v) ? AM_GLOW_GREEN : 0;
     GET("toolbar", v); if (v && !py_isnone(v)) def.toolbar = truthy(v);
+    GET("tick_powered", v); if (v && !py_isnone(v)) def.tick_powered = truthy(v);
     GET("sprite", sprite); GET("rules", rules); GET("tick", tick); GET("late", late);
 #undef GET
     if (tick && is_callable(tick)) def.tick = (AmCb){ AM_PY, keep_cb(tick), NULL, NULL };
