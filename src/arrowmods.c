@@ -1092,14 +1092,20 @@ static struct { uint8_t set, n, code[8][4]; } soft_rule[AM_MAXTYPES];
 
 // Before the engine runs tick N: work out which managed arrows receive a signal on tick N (from
 // the state the engine is about to send from) and let firing detectors send.
+static uint64_t now_ns(void);
+static uint64_t prof_refresh, prof_inputs, prof_dispatch;   // phase breakdown (debug >= 3)
+
 static void pre_tick(void *map) {
     memo_reset();
     if (!rules_ready()) return;
     apply_rule_patches();
     MapSt *m = map_get(map);
     if (m->rules_gen != rules_gen) { *((uint8_t *)map + MAP_REBUILD) = 1; m->rules_gen = rules_gen; }
+    uint64_t pr0 = debug >= 3 ? now_ns() : 0;
     refresh(m);
+    if (debug >= 3) prof_refresh += now_ns() - pr0;
     uint32_t tk = ++m->tick;
+    uint64_t pi0 = debug >= 3 ? now_ns() : 0;
     for (size_t i = 0; i < m->n; i++) {
         Pos p = m->g[i];
         St *s = p.s;
@@ -1110,6 +1116,7 @@ static void pre_tick(void *map) {
         s->ptick = tk;
         if (debug >= 2 && s->powered) logf_("t%u map %p powered type %d at (%d,%d)%s\n", tk, map, s->type, p.x, p.y, s->push_tick == tk ? " (sent)" : "");
     }
+    if (debug >= 3) prof_inputs += now_ns() - pi0;
 }
 
 // After the engine ran tick N: glow, soft sends and the tick callbacks (all reading the state as
@@ -1123,6 +1130,7 @@ static void post_tick(void *map) {
     size_t ng = m->n;
     cur_map = map; cur_tick = m->tick;
     claims_reset();
+    uint64_t pd0 = debug >= 3 ? now_ns() : 0;
     for (size_t i = 0; i < ng; i++) {
         Pos p = m->g[i];
         St *s = p.s;
@@ -1142,10 +1150,13 @@ static void post_tick(void *map) {
             if (has_cb(&d->tick)) {
                 AmArrow a = { p.x, p.y, L, rot, flip, rec_extra(r), r[R_SIGNAL], s->powered, m->tick, s->hit_tick == m->tick, s->inputs };
                 call_arrow(&d->tick, &a);
-                memo_reset();
+                // No memo_reset here: mod edits are queued (apply_edits, after this loop), so the
+                // map structure is unchanged during the loop and the chunk cache stays valid.
+                // (am_blocked and apply_edits still reset where structure can actually change.)
             }
         }
     }
+    if (debug >= 3) prof_dispatch += now_ns() - pd0;
     for (int i = 0; i < ngcb; i++) { call_global(&gcb[i], m->tick); memo_reset(); }
     cur_map = NULL;
 
@@ -1172,7 +1183,7 @@ static void post_tick(void *map) {
                           s->ptick == m->tick ? s->powered : 0, m->tick, s->hit_tick == m->tick,
                           s->ptick == m->tick ? s->inputs : 0 };
             call_arrow(&d->late, &a);
-            memo_reset();
+            // see the tick loop above: queued edits mean the cache stays valid here too
         }
         for (int i = 0; i < nlcb; i++) { call_global(&lcb[i], m->tick); memo_reset(); }
         cur_map = NULL;
@@ -1212,7 +1223,11 @@ static void *tick(int v, void *map, void *a2, void *a3, void *a4, void *a5, void
         if (prof_n == 2000 || t3 - prof_t > 5000000000ull) {
             logf_("mod cost: %.2f us per tick, game tick %.2f us (avg of %llu)\n", prof_ns / 1000.0 / prof_n,
                   prof_game / 1000.0 / prof_n, (unsigned long long)prof_n);
+            if (debug >= 3)
+                logf_("  phases: refresh %.2f us, inputs %.2f us, dispatch %.2f us (per tick)\n",
+                      prof_refresh / 1000.0 / prof_n, prof_inputs / 1000.0 / prof_n, prof_dispatch / 1000.0 / prof_n);
             prof_ns = prof_game = prof_n = 0; prof_t = t3;
+            prof_refresh = prof_inputs = prof_dispatch = 0;
         }
     }
     return ret;

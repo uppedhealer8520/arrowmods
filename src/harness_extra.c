@@ -537,7 +537,45 @@ static void colours(void) {
     }
 }
 
+// AM_BENCH=1: place a dense NxN grid of a managed script type (default greenarrows rotator) and
+// tick it many times under a timer. This stresses exactly the per-managed-arrow overhead arrowmods
+// adds every tick (refresh, inputs_at, the rec_at passes, memo_reset and the binding dispatch).
+//   AM_BENCH_N      grid side (default 100 -> 10000 arrows)
+//   AM_BENCH_TICKS  ticks to time (default 2000)
+//   AM_BENCH_TYPE   logical type to place (default 38 = rotator)
+//   AM_BENCH_FEED   if set, feed a signal into one column each tick so some arrows are powered
+#include <time.h>
+static uint64_t bench_ns(void) {
+    struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000000ull + ts.tv_nsec;
+}
+static void bench(void) {
+    int N = getenv("AM_BENCH_N") ? atoi(getenv("AM_BENCH_N")) : 100;
+    int ticks = getenv("AM_BENCH_TICKS") ? atoi(getenv("AM_BENCH_TICKS")) : 2000;
+    int type = getenv("AM_BENCH_TYPE") ? atoi(getenv("AM_BENCH_TYPE")) : 38;
+    int feed = getenv("AM_BENCH_FEED") != NULL;
+    for (int i = 0; i < 3; i++) step();
+    for (int gx = 0; gx < N; gx++)
+        for (int gy = 0; gy < N; gy++)
+            put(gx, gy, type, gy & 3);
+    for (int i = 0; i < 3; i++) step();   // let the managed list settle
+    MapSt *m = map_find(M);
+    printf("== bench: %dx%d grid of type %d, %d managed arrows, %d ticks%s\n",
+           N, N, type, m ? (int)m->n : -1, ticks, feed ? ", fed" : "");
+    uint64_t t0 = bench_ns();
+    for (int t = 0; t < ticks; t++) {
+        if (feed) for (int gy = 0; gy < N; gy++) g_add_in(M, 0, gy, 0);
+        step();
+    }
+    uint64_t dt = bench_ns() - t0;
+    double per_tick_us = (double)dt / ticks / 1000.0;
+    double per_arrowtick_ns = (double)dt / ((double)ticks * (m ? (double)m->n : 1));
+    printf("== bench: %.3f ms total, %.2f us/tick, %.2f ns/arrow-tick\n",
+           dt / 1e6, per_tick_us, per_arrowtick_ns);
+}
+
 static void extra(void) {
+    if (getenv("AM_BENCH")) { bench(); return; }
     if (getenv("AM_NAMES")) { names(); return; }
     if (getenv("AM_MENU")) { menu(); return; }
     if (getenv("AM_T50")) { t50(); return; }
