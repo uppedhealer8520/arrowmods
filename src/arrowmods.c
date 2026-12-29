@@ -1013,7 +1013,13 @@ static void dump_cell(const char *tag, void *map, int32_t x, int32_t y) {
           *(uint16_t *)(ch + 0x2d28 + idx * 2), *(uint16_t *)(ch + 0x2f28 + idx * 2), *(uint16_t *)(ch + 0x4468 + idx * 2),
           ch[0x5186], ch[0x5187], ch[0x518a]);
 }
+static uint64_t now_ns(void);
+static uint64_t prof_refresh, prof_inputs, prof_dispatch, prof_apply;   // phase breakdown (debug >= 3)
+
+static uint64_t prof_edits;
 static void apply_edits(void *map, uint32_t tick) {
+    uint64_t ap0 = debug >= 3 ? now_ns() : 0;
+    if (debug >= 3) prof_edits += eqn;
     for (size_t i = 0; i < eqn; i++) {
         Edit *e = &eq[i];
         memo_reset();
@@ -1064,6 +1070,7 @@ static void apply_edits(void *map, uint32_t tick) {
     }
     eqn = 0;
     memo_reset();
+    if (debug >= 3) prof_apply += now_ns() - ap0;
 }
 
 // Callback dispatch: Lua, JS or native.
@@ -1093,9 +1100,6 @@ static struct { uint8_t set, n, code[8][4]; } soft_rule[AM_MAXTYPES];
 
 // Before the engine runs tick N: work out which managed arrows receive a signal on tick N (from
 // the state the engine is about to send from) and let firing detectors send.
-static uint64_t now_ns(void);
-static uint64_t prof_refresh, prof_inputs, prof_dispatch;   // phase breakdown (debug >= 3)
-
 static void pre_tick(void *map) {
     memo_reset();
     if (!rules_ready()) return;
@@ -1224,11 +1228,14 @@ static void *tick(int v, void *map, void *a2, void *a3, void *a4, void *a5, void
         if (prof_n == 2000 || t3 - prof_t > 5000000000ull) {
             logf_("mod cost: %.2f us per tick, game tick %.2f us (avg of %llu)\n", prof_ns / 1000.0 / prof_n,
                   prof_game / 1000.0 / prof_n, (unsigned long long)prof_n);
+            // Note: at debug >= 2 the per-powered and per-edit logf_/dump_cell calls below run
+            // inside these phases, so inputs and apply read far higher than at debug 0. The honest
+            // end-to-end figure is the harness AM_BENCH wall-clock, which never logs.
             if (debug >= 3)
-                logf_("  phases: refresh %.2f us, inputs %.2f us, dispatch %.2f us (per tick)\n",
-                      prof_refresh / 1000.0 / prof_n, prof_inputs / 1000.0 / prof_n, prof_dispatch / 1000.0 / prof_n);
+                logf_("  phases: refresh %.2f us, inputs %.2f us, dispatch %.2f us, apply %.2f us (%.1f edits/tick)\n",
+                      prof_refresh / 1000.0 / prof_n, prof_inputs / 1000.0 / prof_n, prof_dispatch / 1000.0 / prof_n, prof_apply / 1000.0 / prof_n, (double)prof_edits / prof_n);
             prof_ns = prof_game = prof_n = 0; prof_t = t3;
-            prof_refresh = prof_inputs = prof_dispatch = 0;
+            prof_refresh = prof_inputs = prof_dispatch = prof_apply = prof_edits = 0;
         }
     }
     return ret;
