@@ -86,6 +86,8 @@ local ID = arrows.define {
   desc = "Pushes the arrow in front.",   -- tooltip "On activation:", any text
   glow = true,                -- true = green (default), false = none, or a colour: 1 red, 2 blue, 3 yellow, 4 green, 5 orange, 6 magenta, or any from arrows.colour
   toolbar = true,             -- put it on the toolbar's mod pages (default true)
+  tick_powered = true,        -- optional (2.6): only call tick on powered arrows (big speed-up for
+                              -- types that do nothing while unpowered); glow and rules still apply
   sprite = "pusher.png",      -- optional, relative to the mod's folder; any size, scaled to 256x256
   rules = { ... },            -- optional, same as arrows.rules
   tick = function(a) end,     -- optional, every tick, for every arrow of this type

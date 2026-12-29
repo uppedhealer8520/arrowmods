@@ -73,6 +73,7 @@ struct Type {
     int glowColour = 0;         // 1..255 = glow in this signal colour instead of green (0 = green)
     ArrowFn tick, late;
     std::string when;           // tooltip "Activates:" line; desc is "On activation:"
+    bool tickPowered = false;   // call tick only when the arrow is powered (speed hint, 2.6+)
 };
 
 // Load time (inside the init function)
@@ -86,6 +87,7 @@ inline int define(const Type &t) {
     d.desc = t.desc.empty() ? nullptr : t.desc.c_str();
     d.when = t.when.empty() ? nullptr : t.when.c_str();
     d.glow = t.glow; d.glow_colour = t.glowColour; d.toolbar = t.toolbar;
+    d.tick_powered = t.tickPowered;
     d.sprite = t.sprite.empty() ? nullptr : t.sprite.c_str();
     d.tick = t.tick ? detail::call_tick_of : nullptr;
     d.late = t.late ? detail::call_late_of : nullptr;

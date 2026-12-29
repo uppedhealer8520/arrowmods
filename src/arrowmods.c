@@ -50,7 +50,7 @@
 #define STB_IMAGE_IMPLEMENTATION
 #include "stb_image.h"
 
-#define AM_VERSION "2.5"
+#define AM_VERSION "2.6"
 
 enum { T_NORMAL = 1, T_PROJECTILE = 31, T_DETECTOR = 32, T_SCRIPT = 33, T_MESSAGE = 34, T_FLASH = 35,
        T_PISTON = 36, T_SWAP = 37, T_ROTATOR = 38, T_MIRROR = 39, T_RECEIVER = 40, T_SENDER = 41 };
@@ -59,6 +59,7 @@ enum { T_NORMAL = 1, T_PROJECTILE = 31, T_DETECTOR = 32, T_SCRIPT = 33, T_MESSAG
 enum { K_NONE = 0, K_SCRIPT = 2 };
 typedef struct {
     uint8_t kind, glow, toolbar;
+    uint8_t tick_powered;   // skip the tick callback when the arrow is not powered (opt-in, 2.6+)
     AmCb tick, late;        // per-arrow callbacks (phase 3 and phase 5)
     char name[48], mod[64], key[48], desc[256], when[256];
 } TypeDef;
@@ -1147,7 +1148,7 @@ static void post_tick(void *map) {
                 for (int k = 0; k < soft_rule[L].n; k++)
                     q_push(Q_SEND, p.x + CODE_OFF[code[k]][0], p.y + CODE_OFF[code[k]][1], 0, 0, 0, 0);
             }
-            if (has_cb(&d->tick)) {
+            if (has_cb(&d->tick) && !(d->tick_powered && !s->powered)) {
                 AmArrow a = { p.x, p.y, L, rot, flip, rec_extra(r), r[R_SIGNAL], s->powered, m->tick, s->hit_tick == m->tick, s->inputs };
                 call_arrow(&d->tick, &a);
                 // No memo_reset here: mod edits are queued (apply_edits, after this loop), so the
@@ -2030,6 +2031,7 @@ HIDDEN int am_define(const AmDef *d, char *err, size_t errn) {
     if (t->kind == K_SCRIPT) logf_("  note: %s redefines type %d (was defined by %s)\n", loading_mod, type, t->mod);
     else if (type >= AM_FIRST_MOD) host_live[L_host(type)]++;
     t->kind = K_SCRIPT; t->glow = (uint8_t)d->glow; t->toolbar = (uint8_t)!!d->toolbar;
+    t->tick_powered = (uint8_t)!!d->tick_powered;
     t->tick = d->tick; t->late = d->late;
     snprintf(t->name, sizeof t->name, "%s", d->name ? d->name : "");
     snprintf(t->desc, sizeof t->desc, "%s", d->desc ? d->desc : "");

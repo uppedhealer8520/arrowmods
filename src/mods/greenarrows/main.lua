@@ -16,7 +16,7 @@ local function key(x, y) return x .. "," .. y end
 -- arrows.move refuses unmovable arrows, a full or out-of-bounds target and cells another arrow
 -- already claimed this tick, the same checks as the built-in piston.
 arrows.define {
-  type = T.PISTON, name = "Piston", toolbar = false,
+  type = T.PISTON, name = "Piston", toolbar = false, tick_powered = true,
   tick = function(a)
     if not a.powered then return end
     local fx, fy = a:front(1)
@@ -28,7 +28,7 @@ arrows.define {
 -- ---------------------------------------------------------------- swap (37)
 -- Every tick it is powered, swaps the arrows in front and behind (either may be empty).
 arrows.define {
-  type = T.SWAP, name = "Swap", toolbar = false,
+  type = T.SWAP, name = "Swap", toolbar = false, tick_powered = true,
   tick = function(a)
     if not a.powered then return end
     local fx, fy = a:front(1)
@@ -45,7 +45,7 @@ arrows.define {
 -- Every tick it is powered, turns the arrow in front a quarter turn: clockwise, or
 -- counter-clockwise when the rotator itself is flipped.
 arrows.define {
-  type = T.ROTATOR, name = "Rotator", toolbar = false,
+  type = T.ROTATOR, name = "Rotator", toolbar = false, tick_powered = true,
   desc = "Turns the arrow in front a quarter turn clockwise (counter-clockwise when flipped).",
   tick = function(a)
     if not a.powered then return end
@@ -60,7 +60,7 @@ arrows.define {
 -- down it swaps left and right, facing left or right it swaps up and down. A reflection also
 -- reverses handedness (flip).
 arrows.define {
-  type = T.MIRROR, name = "Mirror", toolbar = false,
+  type = T.MIRROR, name = "Mirror", toolbar = false, tick_powered = true,
   tick = function(a)
     if not a.powered then return end
     local fx, fy = a:front(1)

@@ -45,7 +45,7 @@ static const char *str_field(lua_State *s, int idx, const char *k) {
 // arrows.define{ key = "name" | type = 1..43, name, desc, glow, toolbar, sprite, rules, tick, late } -> id
 static int l_define(lua_State *s) {
     luaL_checktype(s, 1, LUA_TTABLE);
-    AmDef d = { 0, NULL, NULL, NULL, AM_GLOW_GREEN, 1, AM_NOCB, AM_NOCB };
+    AmDef d = { 0, NULL, NULL, NULL, AM_GLOW_GREEN, 1, 0, AM_NOCB, AM_NOCB };
     lua_getfield(s, 1, "type");    d.type = (int)luaL_optinteger(s, -1, 0); lua_pop(s, 1);
     d.key = str_field(s, 1, "key"); d.name = str_field(s, 1, "name"); d.desc = str_field(s, 1, "desc");
     d.when = str_field(s, 1, "when");
@@ -53,6 +53,7 @@ static int l_define(lua_State *s) {
                                    else if (!lua_isnil(s, -1)) d.glow = lua_toboolean(s, -1) ? AM_GLOW_GREEN : 0;
     lua_pop(s, 1);
     lua_getfield(s, 1, "toolbar"); if (!lua_isnil(s, -1)) d.toolbar = lua_toboolean(s, -1); lua_pop(s, 1);
+    lua_getfield(s, 1, "tick_powered"); d.tick_powered = lua_toboolean(s, -1); lua_pop(s, 1);
     d.tick = fn_field(s, 1, "tick");
     d.late = fn_field(s, 1, "late");
     char err[256];

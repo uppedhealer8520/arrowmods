@@ -64,6 +64,9 @@ typedef struct AmTypeDesc {
     void *user;             /* passed back to tick and late */
     int glow_colour;        /* signal colour while powered, 1..255; 0 = use glow (green when on). Added in 2.3 */
     const char *when;       /* tooltip "Activates:" line, may be NULL. Added in 2.5 */
+    int tick_powered;       /* if nonzero, tick is only called when the arrow is powered; glow and
+                               send rules still apply every tick. A speed hint for types that do
+                               nothing while unpowered (the common case). Added in 2.6 */
 } AmTypeDesc;
 
 typedef struct AmHost {
