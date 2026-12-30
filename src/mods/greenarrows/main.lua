@@ -15,6 +15,9 @@ local send, signal, front, blocked = arrows.send, arrows.signal, arrows.front, a
 -- One integer per cell (coordinates stay far below 2^21), so no string is built every tick.
 local function key(x, y) return x * 4194304 + y end
 
+-- replay = true: when a machine loops, arrowmods may repeat a tick's edits without calling these. For
+-- that, what the arrows remember is kept in arrows.memory and nothing here uses the tick number.
+--
 -- The four movers are tick_powered: their tick only runs while they are powered.
 
 -- ---------------------------------------------------------------- piston (36)
@@ -22,7 +25,7 @@ local function key(x, y) return x * 4194304 + y end
 -- arrows.move refuses unmovable arrows, a full or out-of-bounds target and cells another arrow
 -- already claimed this tick, the same checks as the built-in piston.
 arrows.define {
-  type = T.PISTON, name = "Piston", toolbar = false, tick_powered = true,
+  type = T.PISTON, name = "Piston", toolbar = false, tick_powered = true, replay = true,
   tick = function(a)
     local fx, fy = a:front(1)
     local tx, ty = a:front(2)
@@ -33,7 +36,7 @@ arrows.define {
 -- ---------------------------------------------------------------- swap (37)
 -- Every tick it is powered, swaps the arrows in front and behind (either may be empty).
 arrows.define {
-  type = T.SWAP, name = "Swap", toolbar = false, tick_powered = true,
+  type = T.SWAP, name = "Swap", toolbar = false, tick_powered = true, replay = true,
   tick = function(a)
     local fx, fy = a:front(1)
     local bx, by = a:back(1)
@@ -49,7 +52,7 @@ arrows.define {
 -- Every tick it is powered, turns the arrow in front a quarter turn: clockwise, or
 -- counter-clockwise when the rotator itself is flipped.
 arrows.define {
-  type = T.ROTATOR, name = "Rotator", toolbar = false, tick_powered = true,
+  type = T.ROTATOR, name = "Rotator", toolbar = false, tick_powered = true, replay = true,
   desc = "Turns the arrow in front a quarter turn clockwise (counter-clockwise when flipped).",
   tick = function(a)
     local fx, fy = a:front(1)
@@ -63,7 +66,7 @@ arrows.define {
 -- down it swaps left and right, facing left or right it swaps up and down. A reflection also
 -- reverses handedness (flip).
 arrows.define {
-  type = T.MIRROR, name = "Mirror", toolbar = false, tick_powered = true,
+  type = T.MIRROR, name = "Mirror", toolbar = false, tick_powered = true, replay = true,
   tick = function(a)
     local fx, fy = a:front(1)
     local f = get(fx, fy)
@@ -79,7 +82,9 @@ arrows.define {
 -- Watches the cell behind it. When that cell changes (seen after the tick's moves), it lights up
 -- on the next tick and sends a one-tick signal into the cell in front, which lights the tick
 -- after: the same delays as a normal arrow lit on the tick after the change.
-local prev, fire = {}, {}   -- key -> fingerprint of the cell behind; key -> tick to fire on
+local prev = arrows.memory()        -- key -> fingerprint of the cell behind
+local fire = arrows.memory("next")  -- key -> 1: fires in the next tick
+local prev_set, fire_get, fire_set = prev.set, fire.get, fire.set
 
 local function fingerprint(c)
   if not c then return -1 end
@@ -87,16 +92,16 @@ local function fingerprint(c)
 end
 
 arrows.define {
-  type = T.DETECTOR, name = "Update detector", glow = false, toolbar = false,
+  type = T.DETECTOR, name = "Update detector", glow = false, toolbar = false, replay = true,
   late = function(a)
     local k = key(a.x, a.y)
-    local firing = fire[k] == a.tick
+    local firing = fire_get(k) ~= nil
     if firing then send(a:front(1)) end
     local want = firing and GLOW or 0
     if a.signal ~= want then signal(a.x, a.y, want) end
     local fp = fingerprint(get(a:back(1)))
-    if prev[k] ~= nil and fp ~= prev[k] then fire[k] = a.tick + 1 end
-    prev[k] = fp
+    local old = prev_set(k, fp)
+    if old ~= nil and fp ~= old then fire_set(k, 1) end
   end,
 }
 
@@ -105,10 +110,11 @@ arrows.define {
 -- direction, past anything in between, and lights the nearest receiver on the next tick (unless
 -- that receiver is blocked). A lit receiver glows and sends into the cell in front, which lights
 -- the tick after. Lit state is kept here, not in the map, so it isn't saved (same as built in).
-local lit = {}   -- key of receiver -> tick it is lit on
+local lit = arrows.memory("next")   -- key of receiver -> 1: lit in the next tick
+local lit_get, lit_set = lit.get, lit.set
 
 arrows.define {
-  type = T.SENDER, name = "Sender", toolbar = false,
+  type = T.SENDER, name = "Sender", toolbar = false, replay = true,
   when = "On any incoming signal.",
   desc = "Lights the nearest receiver ahead, up to 16 cells away.",
   late = function(a)            -- after this tick's moves, like the built-in sender
@@ -117,7 +123,7 @@ arrows.define {
       local x, y = front(a.x, a.y, a.rot, d)
       local c = get(x, y)
       if c and c.type == T.RECEIVER then
-        if not blocked(x, y) then lit[key(x, y)] = a.tick + 1 end
+        if not blocked(x, y) then lit_set(key(x, y), 1) end
         return
       end
     end
@@ -125,11 +131,11 @@ arrows.define {
 }
 
 arrows.define {
-  type = T.RECEIVER, name = "Receiver", glow = false, toolbar = false,
+  type = T.RECEIVER, name = "Receiver", glow = false, toolbar = false, replay = true,
   when = "When an active sender points at it from 16 cells away at most, with no receiver in between.",
   desc = "Sends a signal forwards.",
   tick = function(a)
-    local sending = lit[key(a.x, a.y)] == a.tick
+    local sending = lit_get(key(a.x, a.y)) ~= nil
     if sending then send(a:front(1)) end
     local want = sending and GLOW or 0
     if a.signal ~= want then signal(a.x, a.y, want) end

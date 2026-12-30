@@ -18,6 +18,8 @@
 #   notgates  the notgates mod (NAND, XNOR truth tables) and the spreader mod (same-tick nets, 16-step limit)
 #   tooltip   the game's own toolbar tooltip for mod types, plain and variant IDs (Linux only)
 #   colours   colour names and numbers, what reaches the shader, white lamps, the lamp menu
+#   replay    looping green arrow machines with edits: loop replay on and off must give the same map
+#             after every tick, and replay must really have run
 #   sandbox   tests/sandbox: Lua / Python / JS mods try to escape (files, OS, raw memory, native
 #             code); every attempt must fail. A native plugin not in arrowmods-trust.txt must not load.
 set -u
@@ -85,6 +87,15 @@ lin "$WORK/tipv" AM_EXTRA=1 AM_TOOLTIP=1 | clean >> "$WORK/tooltip.txt"; check t
 mkdir -p "$WORK/col/mods"; cp tests/colours/* "$WORK/col/mods/"
 lin "$WORK/col" AM_EXTRA=1 AM_COLOURS=1 | clean > "$WORK/colours.txt"
 grep -E "^\[[abc]_" "$WORK/col/arrowmods.log" >> "$WORK/colours.txt"; check colours "$WORK/colours.txt"
+replay_ok() {   # replay_ok <name> <on> <off>
+    if diff -q <(grep '^t' "$2") <(grep '^t' "$3") >/dev/null && [ "$(grep -c '^t' "$2")" = 1500 ] &&
+       [ "$(sed -n 's/^replayed //p' "$2")" -gt 500 ] && [ "$(sed -n 's/^replayed //p' "$3")" = 0 ]; then echo "ok    $1"
+    else echo "FAIL  $1"; diff "$2" "$3" | head -4; fail=1; fi
+}
+mkdir -p "$WORK/rp"; cp -r "$WORK/green/mods" "$WORK/rp/"
+lin "$WORK/rp" AM_EXTRA=1 AM_REPLAY=1 | tr -d '\r' > "$WORK/rp_on.txt"
+lin "$WORK/rp" AM_EXTRA=1 AM_REPLAY=1 ARROWMODS_NOREPLAY=1 > "$WORK/rp_off.txt"
+replay_ok replay "$WORK/rp_on.txt" "$WORK/rp_off.txt"
 # sandbox: escapes logged by the test mods, plus the untrusted native plugin (same e_native)
 mkdir -p "$WORK/sb/mods"; cp -r tests/sandbox/. "$WORK/sb/mods/"; cp -r tests/mods/e_native "$WORK/sb/mods/"
 rm -f "$WORK/sb/mods/e_native/plugin.dll" "$WORK/sb/mods/e_native/plugin.cpp"
@@ -115,6 +126,8 @@ if [ $win = 1 ]; then
     grep -q "patched 1" "$WORK/w_colours.txt" && grep -q "clamp: 0.0,15.0" "$WORK/w_colours.txt" && grep -q "lamp menu: built 1, 9 buttons added" "$WORK/w_colours.txt" && grep -q "wall menu: built 1, 0 buttons added" "$WORK/w_colours.txt" && diff -q <(grep "^lamps" "$WORK/colours.txt") <(grep "^lamps" "$WORK/w_colours.txt") >/dev/null && echo "ok    win colours" || { echo "FAIL  win colours"; fail=1; }
     [ -n "${KEEP_WGSL:-}" ] && cp "$WORK/win"/colour_*.wgsl "$KEEP_WGSL/win/"
     winrun "$SRC/tests/many/mods" "$WORK/w_many.txt" AM_EXTRA=1 AM_MANY=1 AM_IDS_SEED=1
+    winrun "$WORK/green/mods" "$WORK/w_rp.txt" AM_EXTRA=1 AM_REPLAY=1
+    replay_ok "win replay (== Linux, replay off)" "$WORK/w_rp.txt" "$WORK/rp_off.txt"
     for s in main extra api2 inputs many; do
         if diff -q "$WORK/$s.txt" "$WORK/w_$s.txt" >/dev/null; then echo "ok    win $s (== Linux)"
         else echo "FAIL  win $s"; diff "$WORK/$s.txt" "$WORK/w_$s.txt" | head -10; fail=1; fi

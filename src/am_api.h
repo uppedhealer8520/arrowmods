@@ -46,6 +46,14 @@ AM_HIDDEN int am_q_extra(int32_t x, int32_t y, int extra);
 AM_HIDDEN int am_q_signal(int32_t x, int32_t y, int colour);
 AM_HIDDEN int am_q_send(int32_t x, int32_t y);             // deliver a signal into (x,y) next tick
 
+// 2.7: memory that loop replay knows about (arrows.memory). next: a value is only there during the
+// tick after the one that set it. Both calls only in callbacks; they return 1 and the value in *v /
+// *old if there was one.
+AM_HIDDEN int am_mem_new(int next);                        // a store's number, or -1
+AM_HIDDEN int am_mem_get(int store, int64_t k, int64_t *v);
+AM_HIDDEN int am_mem_set(int store, int64_t k, int has, int64_t v, int64_t *old);
+AM_HIDDEN void am_no_replay(void);                         // the running callback did something a replay would miss
+
 #define AM_GLOW_GREEN 4
 
 // ---- load time (while mods are being loaded): return 0 and fill err on failure
@@ -57,6 +65,7 @@ typedef struct {
     int tick_powered;       // 2.6: only call tick when the arrow is powered (glow + sends still run)
     AmCb tick, late;
     const char *when;       // tooltip "Activates:" line (desc is "On activation:"), may be NULL
+    int replay;             // 2.7: the callbacks may be replayed when the map loops (Lua: replay = true)
 } AmDef;
 AM_HIDDEN int am_define(const AmDef *d, char *err, size_t errn);   // the type's ID, or 0
 // The signal colour (1..15) for a colour name such as "cyan". 0 and err on failure.

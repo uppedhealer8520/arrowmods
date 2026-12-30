@@ -50,7 +50,7 @@
 #define STB_IMAGE_IMPLEMENTATION
 #include "stb_image.h"
 
-#define AM_VERSION "2.6"
+#define AM_VERSION "2.7"
 
 enum { T_NORMAL = 1, T_PROJECTILE = 31, T_DETECTOR = 32, T_SCRIPT = 33, T_MESSAGE = 34, T_FLASH = 35,
        T_PISTON = 36, T_SWAP = 37, T_ROTATOR = 38, T_MIRROR = 39, T_RECEIVER = 40, T_SENDER = 41 };
@@ -60,6 +60,7 @@ enum { K_NONE = 0, K_SCRIPT = 2 };
 typedef struct {
     uint8_t kind, glow, toolbar;
     uint8_t tick_powered;   // skip the tick callback when the arrow is not powered (opt-in, 2.6+)
+    uint8_t replay;         // its callbacks may be replayed when the map loops (2.7, am_replay.h)
     AmCb tick, late;        // per-arrow callbacks (phase 3 and phase 5)
     char name[48], mod[64], key[48], desc[256], when[256];
 } TypeDef;
@@ -555,6 +556,8 @@ static RegEnt reg[NREG];           // ID registry (see "ID registry" below)
 static int16_t reg_of_id[AM_MAXTYPES];   // registry index + 1 per ID, 0 = free
 static void memo_reset(void) { memo_map = NULL; }
 
+static int rp_pass;                                          // loop replay (am_replay.h): reads are being recorded
+static void rp_track(void *map, int32_t cx, int32_t cy);
 static uint8_t *chunk_lookup(void *map, int32_t cx, int32_t cy);
 static uint8_t *chunk_at(void *map, int32_t cx, int32_t cy) {
     uint8_t *m = map;
@@ -566,6 +569,7 @@ static uint8_t *chunk_at(void *map, int32_t cx, int32_t cy) {
     }
     uint32_t k = ((uint32_t)cx << 16) | ((uint32_t)cy & 0xffff);
     unsigned slot = ((unsigned)cx * 37u + (unsigned)cy) & (CC_N - 1);
+    if (rp_pass >= 0) rp_track(map, cx, cy);
     if (cc[slot].gen == cc_gen && cc[slot].k == k) return cc[slot].c;
     uint8_t *c = chunk_lookup(map, cx, cy);
     cc[slot].k = k; cc[slot].gen = cc_gen; cc[slot].c = c;
@@ -621,12 +625,6 @@ typedef struct {
 static St *st; static size_t stcap, stcount;
 static void relink_all(void);   // St entries move on rehash: lists keep pointers to them
 
-// One more signal put straight into a managed arrow for tick t (a send or player input).
-static void push(St *s, uint32_t t) {
-    if (s->push_tick != t) { s->push_tick = t; s->pushes = 0; }
-    s->pushes++;
-}
-
 static size_t sthash(void *m, int32_t x, int32_t y) {
     uint64_t h = (uint64_t)(uintptr_t)m * 0x9E3779B97F4A7C15ull ^ (uint64_t)(uint32_t)x * 0xC2B2AE3D27D4EB4Full ^ (uint64_t)(uint32_t)y * 0x165667B19E3779F9ull;
     return (size_t)(h ^ (h >> 29));
@@ -668,17 +666,35 @@ static St *st_get(void *m, int32_t x, int32_t y, uint8_t type) {
     return s;
 }
 
+// ---- checksums for loop replay: order does not matter for h2_add
+typedef struct { uint64_t a, b; } H2;
+static uint64_t mix64(uint64_t h) {
+    h = (h ^ (h >> 30)) * 0xbf58476d1ce4e5b9ull; h = (h ^ (h >> 27)) * 0x94d049bb133111ebull; return h ^ (h >> 31);
+}
+static H2 h2_of(uint64_t p, uint64_t q, uint64_t r) {
+    uint64_t x = mix64(p + 0x9E3779B97F4A7C15ull) ^ q; x = mix64(x + 0x9E3779B97F4A7C15ull) ^ r;
+    return (H2){ mix64(x + 0x3C6EF372FE94F82Aull), mix64(x ^ 0xDAA66D2C7DDF743Full) };
+}
+static void h2_add(H2 *s, H2 h) { s->a += h.a; s->b += h.b; }
+static void h2_sub(H2 *s, H2 h) { s->a -= h.a; s->b -= h.b; }
+static int h2_eq(H2 x, H2 y) { return x.a == y.a && x.b == y.b; }
+
 // ------------------------------------------------ managed arrow list per map
 typedef struct { int32_t x, y; St *s; uint8_t *r; } Pos;   // r: the cell record, only valid from refresh to the engine's tick
 typedef struct {
     void *map, *ctrl; size_t items;
     uint32_t epoch, tick, rules_gen; uint64_t used_at;
     Pos *g; size_t n, cap;
+    // for loop replay: which map this is, and sums of the projectile hits (for tick hit_due), signals
+    // put into managed arrows (sent_due) and "next" memory (pulse_due)
+    uint32_t id, hit_due, sent_due, pulse_due; H2 hit_sum, sent_sum, pulse_sum;
 } MapSt;
 #define NMAPS 8
 static MapSt maps[NMAPS];
 static uint32_t g_epoch = 1;      // bumped by bulk edits; a map whose epoch differs is rescanned
 static uint64_t use_clock;
+static uint32_t map_ids;
+static MapSt *cur_ms;             // the map whose callbacks are running
 
 static void relink_all(void) {
     for (int i = 0; i < NMAPS; i++)
@@ -696,10 +712,20 @@ static MapSt *map_get(void *map) {
         for (size_t i = 0; i < m->n; i++) if (m->g[i].s) m->g[i].s->listed = 0;
         Pos *g = m->g; size_t cap = m->cap;
         memset(m, 0, sizeof *m);
-        m->map = map; m->g = g; m->cap = cap;      // epoch 0 -> rescanned on first use
+        m->map = map; m->g = g; m->cap = cap; m->id = ++map_ids;      // epoch 0 -> rescanned on first use
     }
     m->used_at = ++use_clock;
     return m;
+}
+static void sum_for(uint32_t *due, H2 *sum, uint32_t t, int32_t x, int32_t y) {
+    if (*due != t) { *due = t; *sum = (H2){0}; }
+    h2_add(sum, h2_of((uint64_t)(uint32_t)x << 32 | (uint32_t)y, 0, 0));
+}
+// One more signal put straight into a managed arrow for tick t (a send or player input).
+static void push(MapSt *m, St *s, uint32_t t) {
+    if (s->push_tick != t) { s->push_tick = t; s->pushes = 0; }
+    s->pushes++;
+    sum_for(&m->sent_due, &m->sent_sum, t, s->x, s->y);
 }
 static void list_add(MapSt *m, int32_t x, int32_t y, uint8_t type) {
     St *s = st_get(m->map, x, y, type);
@@ -772,11 +798,10 @@ HIDDEN void note_bulk(void *map) { __atomic_add_fetch(&g_epoch, 1, __ATOMIC_RELE
 // input (clicking an arrow or stepping with one selected, key-bound arrows, key mode). A managed
 // arrow given a signal like that is powered on the next tick, the same as a mod's send.
 HIDDEN void note_add_in(void *map, int32_t x, int32_t y) {
-    if (!managed(type_at(map, x, y))) return;
     LOCK();
-    MapSt *m = map_find(map);
+    MapSt *m = managed(type_at(map, x, y)) ? map_find(map) : NULL;
     St *s = m ? st_find(map, x, y) : NULL;
-    if (s) push(s, m->tick + 1);
+    if (s) push(m, s, m->tick + 1);
     UNLOCK();
 }
 
@@ -793,7 +818,7 @@ HIDDEN void note_proj(void *map, uint8_t *chunk, int32_t x, int32_t y) {
     St *s = m ? st_find(map, gx, gy) : NULL;
     // Called by the engine during tick N, after power was worked out for N: a normal arrow hit now
     // lights in this same tick, so the arrow is powered now, before the tick callbacks run.
-    if (s) { s->hit_tick = m->tick; if (s->ptick == m->tick) { s->powered = 1; s->inputs++; } }
+    if (s) { sum_for(&m->hit_due, &m->hit_sum, m->tick, gx, gy); s->hit_tick = m->tick; if (s->ptick == m->tick) { s->powered = 1; s->inputs++; } }
     UNLOCK();
     if (debug >= 2) logf_("projectile hits type %d at (%d,%d)\n", t, gx, gy);
 }
@@ -1025,7 +1050,8 @@ HIDDEN int am_will_receive(int32_t x, int32_t y) {
     return inputs_at(cur_map, x, y) > 0;
 }
 HIDDEN int am_in_bounds(int32_t x, int32_t y) { return cur_map ? in_bounds(cur_map, x, y) : 0; }
-HIDDEN int am_blocked(int32_t x, int32_t y) { int b = cur_map ? g_blocked(cur_map, x, y) != 0 : 0; memo_reset(); return b; }
+static void rp_blocked_read(int32_t x, int32_t y, int yes);
+HIDDEN int am_blocked(int32_t x, int32_t y) { int b = cur_map ? g_blocked(cur_map, x, y) != 0 : 0; memo_reset(); if (rp_pass >= 0) rp_blocked_read(x, y, b); return b; }
 HIDDEN int am_claimed(int32_t x, int32_t y) { return cur_map ? claimed_at(x, y) : 0; }
 
 static void dump_cell(const char *tag, void *map, int32_t x, int32_t y) {
@@ -1070,7 +1096,7 @@ static void apply_edits(void *map, uint32_t tick) {
             break;
         case Q_SIGNAL: if (t) g_set_sig(map, e->x, e->y, e->a); break;
         case Q_SEND:
-            if (managed(t)) { St *s = st_find(map, e->x, e->y); if (s) push(s, tick + 1); }
+            if (managed(t)) { St *s = st_find(map, e->x, e->y); MapSt *m = s ? map_find(map) : NULL; if (m) push(m, s, tick + 1); }
             else if (t && !g_blocked(map, e->x, e->y)) g_add_in(map, e->x, e->y, 0);
             break;
         case Q_MOVE: {          // (x,y) -> (a,b); the arrow keeps its signal state
@@ -1115,10 +1141,11 @@ static void call_global(const AmCb *c, uint32_t tick) {
     else if (c->engine == AM_JS) am_js_global(c->ref, tick);
     else if (c->engine == AM_PY) am_py_global(c->ref, tick);
 }
-static int any_late_type;           // some defined type has a late callback (set after loading)
 // Global callbacks: arrows.on_tick (phase 3) and arrows.on_late (phase 5)
 #define MAX_GCB 64
 static AmCb gcb[MAX_GCB], lcb[MAX_GCB]; static int ngcb, nlcb;
+static int any_late_type;           // some defined type has a late callback (set after loading)
+#include "am_replay.h"
 
 // Send rules for mod types 44..63 (the game's table stops at 43): target codes per orientation
 // (rotation * 2 + flip). A powered arrow of such a type sends into its targets (arriving next tick).
@@ -1146,16 +1173,22 @@ static void pre_tick(void *map) {
     if (debug >= 3) prof_refresh += now_ns() - pr0;
     uint32_t tk = ++m->tick;
     uint64_t pi0 = debug >= 3 ? now_ns() : 0;
+    if (rp_pre(m, tk)) return;
     for (size_t i = 0; i < m->n; i++) {
         Pos p = m->g[i];
         St *s = p.s;
         if (!s) continue;
         s->inputs = inputs_rec(map, p.x, p.y, p.r) + (s->push_tick == tk ? s->pushes : 0);
-        if (s->inputs && g_blocked(map, p.x, p.y)) s->inputs = 0;
+        if (s->inputs) {
+            int b = g_blocked(map, p.x, p.y) != 0;
+            if (rp_pass >= 0) rp_note_blocked(0, p.x, p.y, b);
+            if (b) s->inputs = 0;
+        }
         s->powered = s->inputs > 0;
         s->ptick = tk;
         if (debug >= 2 && s->powered) logf_("t%u map %p powered type %d at (%d,%d)%s\n", tk, map, s->type, p.x, p.y, s->push_tick == tk ? " (sent)" : "");
     }
+    rp_pre_done(m);
     if (debug >= 3) prof_inputs += now_ns() - pi0;
 }
 
@@ -1168,7 +1201,11 @@ static void post_tick(void *map) {
 
     // 1. glow + soft sends + tick callbacks (edits are queued and claim cells)
     size_t ng = m->n;
-    cur_map = map; cur_tick = m->tick;
+    cur_tick = m->tick; cur_ms = m;
+    int replayed = rp_post(m);
+    if (replayed == 2) return;
+    if (replayed) goto late;
+    cur_map = map;
     claims_reset();
     uint64_t pd0 = debug >= 3 ? now_ns() : 0;
     for (size_t i = 0; i < ng; i++) {
@@ -1181,7 +1218,7 @@ static void post_tick(void *map) {
         const TypeDef *d = &tdef[L];
         {
             if (d->kind != K_SCRIPT) continue;
-            if (d->glow && r[R_SIGNAL] != (s->powered ? d->glow : 0)) { set_glow(map, p.x, p.y, d->glow, s->powered); r = rec_at(map, p.x, p.y); if (!r) continue; }
+            if (d->glow && r[R_SIGNAL] != (s->powered ? d->glow : 0)) { if (rp_pass >= 0) rp_note_glow(p.x, p.y, s->powered ? d->glow : 0); set_glow(map, p.x, p.y, d->glow, s->powered); r = rec_at(map, p.x, p.y); if (!r) continue; }
             int rot = r[R_ROT] & 3, flip = r[R_FLIP] & 1;
             if (s->powered && soft_rule[L].set) {
                 const uint8_t *code = soft_rule[L].code[rot * 2 + flip];
@@ -1190,6 +1227,8 @@ static void post_tick(void *map) {
             }
             if (has_cb(&d->tick) && !(d->tick_powered && !s->powered)) {
                 AmArrow a = { p.x, p.y, L, rot, flip, rec_extra(r), r[R_SIGNAL], s->powered, m->tick, s->hit_tick == m->tick, s->inputs };
+                if (!d->replay) rp_impure = 1;
+                rp_calls++;
                 call_arrow(&d->tick, &a);
                 // No memo_reset here: mod edits are queued (apply_edits, after this loop), so the
                 // map structure is unchanged during the loop and the chunk cache stays valid.
@@ -1202,7 +1241,9 @@ static void post_tick(void *map) {
     cur_map = NULL;
 
     // 2. apply the mods' edits
+    rp_edits(map, 0);
     apply_edits(map, m->tick);
+late:
 
     // 3. late phase: per-arrow late callbacks and on_late, reading the map after this tick's
     //    edits; their edits are applied right after. Arrows moved this tick are reached at their
@@ -1210,7 +1251,7 @@ static void post_tick(void *map) {
     int any_late = nlcb > 0 || any_late_type;
     if (any_late) {
         memo_reset();
-        cur_map = map; cur_tick = m->tick;
+        cur_map = map; cur_tick = m->tick; rp_late = 1;
         claims_reset();
         for (size_t i = 0; i < m->n; i++) {
             Pos p = m->g[i];
@@ -1224,13 +1265,17 @@ static void post_tick(void *map) {
             AmArrow a = { p.x, p.y, L, r[R_ROT] & 3, r[R_FLIP] & 1, rec_extra(r), r[R_SIGNAL],
                           s->ptick == m->tick ? s->powered : 0, m->tick, s->hit_tick == m->tick,
                           s->ptick == m->tick ? s->inputs : 0 };
+            if (!d->replay) rp_impure = 1;
+            rp_calls++;
             call_arrow(&d->late, &a);
             // see the tick loop above: queued edits mean the cache stays valid here too
         }
         for (int i = 0; i < nlcb; i++) { call_global(&lcb[i], m->tick); memo_reset(); }
         cur_map = NULL;
+        rp_edits(map, 1);
         apply_edits(map, m->tick);
     }
+    rp_tick_done(m);
     if (debug && m->tick % 600 == 1) logf_("map %p tick %u: %zu managed arrows\n", map, m->tick, m->n);
 }
 
@@ -2075,7 +2120,7 @@ HIDDEN int am_define(const AmDef *d, char *err, size_t errn) {
     if (t->kind == K_SCRIPT) logf_("  note: %s redefines type %d (was defined by %s)\n", loading_mod, type, t->mod);
     else if (type >= AM_FIRST_MOD) host_live[L_host(type)]++;
     t->kind = K_SCRIPT; t->glow = (uint8_t)d->glow; t->toolbar = (uint8_t)!!d->toolbar;
-    t->tick_powered = (uint8_t)!!d->tick_powered;
+    t->tick_powered = (uint8_t)!!d->tick_powered; t->replay = (uint8_t)!!d->replay;
     t->tick = d->tick; t->late = d->late;
     snprintf(t->name, sizeof t->name, "%s", d->name ? d->name : "");
     snprintf(t->desc, sizeof t->desc, "%s", d->desc ? d->desc : "");
@@ -2535,11 +2580,20 @@ static void read_debug_setting(void) {
     if (df) { int c = fgetc(df); fclose(df); debug = (c >= '1' && c <= '9') ? c - '0' : 1; }
 }
 
+// Loop replay is off with env var ARROWMODS_NOREPLAY, an arrowmods.noreplay file next to the library,
+// or full tracing (which logs what the callbacks do).
+static void read_replay_setting(void) {
+    char f[4200]; snprintf(f, sizeof f, "%s%carrowmods.noreplay", libdir, PATHSEP);
+    rp.off = getenv("ARROWMODS_NOREPLAY") != NULL || is_file(f) || debug >= 2;
+    if (rp.off) logf_("loop replay is off\n");
+}
+
 // Common start-up once base and libdir are known: verify the build, load mods, hook.
 static void start(void) {
     snprintf(logpath, sizeof logpath, "%s%carrowmods.log", libdir, PATHSEP);
     read_debug_setting();
     logf_("---- arrowmods " AM_VERSION " loaded\n");
+    read_replay_setting();
     for (int i = 0; i < F_COUNT; i++)
         if (!code_ok(i)) { logf_("game build not recognised (function %d at %#lx differs); mods disabled\n", i, (unsigned long)FN[i].va); return; }
     load_mods();

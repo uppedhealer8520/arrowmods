@@ -86,11 +86,12 @@ Load time (top level of the mod only):
 
 | Call | What it does |
 | --- | --- |
-| `define{ key, type, name, when, desc, sprite, rules, glow, toolbar, tick_powered, tick, late }` | define or take over a type, returns its ID. `key` for a new type, `type` for 1..43 |
+| `define{ key, type, name, when, desc, sprite, rules, glow, toolbar, tick_powered, replay, tick, late }` | define or take over a type, returns its ID. `key` for a new type, `type` for 1..43 |
 | `rules(id, { colour, targets })`, `rules(id, nil)` | send rules, for any type 1..5163 |
 | `sprite(id, "file.png")` | sprite, for any type 1..5163 |
 | `toolbar{ ids... }` | add a toolbar row |
 | `on_tick(fn)`, `on_late(fn)` | global callbacks for phases 3 and 5 |
+| `memory()`, `memory("next")` | Lua only (2.7): a store `{ get, set }` for `replay` types, see below |
 | `type("mod:key")` | ID of another mod's type |
 
 During a callback (`tick`, `late`, `on_tick`, `on_late`):
@@ -123,6 +124,21 @@ that are powered this tick; `glow` and send `rules` still apply every tick. It i
 the common type that does nothing while unpowered (`if not a.powered then return end`) — on a map
 with many idle arrows of the type it skips the per-arrow call entirely. It does not change `late`.
 Native plugins: `AmTypeDesc.tick_powered` (C++ SDK: `Type::tickPowered`).
+
+`replay` (2.7, default false, Lua only): a promise that what this type's callbacks do depends only on the
+map, the arrow `a` and `arrows.memory`. When a machine loops, arrowmods then repeats the recorded edits
+of a tick instead of calling them, after checking on every tick that all they read is the same as when
+it was recorded. Results do not change; without the flag nothing is ever replayed. A type with `replay`
+must not keep state in Lua variables or use random numbers. Reading `a.tick` / `arrows.tick()`, logging
+and errors are allowed, but that tick is then not replayed. One callback of a type without the flag, or
+any loaded mod's `on_tick` / `on_late`, stops replay for the whole map.
+
+`arrows.memory()` (at load time) returns a store with `store.get(key)` and `store.set(key, value)`: keys
+and values are whole numbers, `nil` removes, `set` returns the value that was there. With
+`arrows.memory("next")` a value can only be read during the tick after the one that set it. Both are
+for callbacks only, and like Lua variables they are not saved with the map.
+
+Replay is off with an `arrowmods.noreplay` file next to the library or the env var `ARROWMODS_NOREPLAY`.
 
 The arrow `a` passed to `tick` / `late`: `x, y, type, rot, flip, extra, signal, powered, hit, inputs, tick`,
 `a:front(d)`, `a:back(d)`. JS uses camelCase (`willReceive`, `inBounds`, `onTick`, `onLate`).

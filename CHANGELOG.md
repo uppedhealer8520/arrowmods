@@ -1,6 +1,14 @@
 # Changelog
 
-## Unreleased
+## 2.7 (not released yet)
+
+- Loop replay: when a machine with green arrows goes round in a loop, arrowmods records one lap and
+  then repeats its edits instead of working them out again. Every tick is checked first, and anything
+  different (a click, an edit, another signal) goes back to normal at once, so nothing behaves
+  differently. A real map with 2,925 green arrows spends about 60% less time in mods while it loops.
+  Turn it off with a file called `arrowmods.noreplay` next to the DLL.
+  - Lua mods can take part with `replay = true` and `arrows.memory` (API.md). All other mods run as before.
+  - Replace the `greenarrows` folder together with the DLL: the new one needs 2.7.
 
 - Maps with mod arrows tick about 1.3 to 1.4x faster than 2.6 (measured on two real maps, one with
   2,925 mod arrows). Mods behave as before: the state after every tick is the same as in 2.6.

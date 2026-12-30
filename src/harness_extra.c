@@ -643,14 +643,57 @@ static void prof_run(int on) { (void)on; }
 #endif
 // AM_TRACE=n: instead of timing, print the map's checksum after each of n ticks (buttons are pressed
 // every 50 ticks). Two builds that behave the same print the same lines.
+// AM_EDITS=n: also change the map about every n ticks, the same way in every run: place, remove, turn,
+// mirror or relabel an arrow, click one, or put one back. Loop replay must notice each of them.
+static uint32_t me_seed = 12345;
+static uint32_t me_rand(uint32_t n) { me_seed = me_seed * 1664525u + 1013904223u; return (me_seed >> 12) % n; }
+static void map_edit(void) {
+    int32_t *q = map_cells[me_rand((uint32_t)map_ncells)], x = q[0] + (int32_t)me_rand(3) - 1, y = q[1] + (int32_t)me_rand(3) - 1;
+    uint8_t *r = rec_at(M, x, y); int there = r && r[R_TYPE];
+    static const uint8_t T[] = { 1, 2, 5, 8, 32, 36, 37, 38, 39, 40, 41 };
+    switch (me_rand(7)) {
+    case 0: if (!there) put(x, y, T[me_rand(sizeof T)], me_rand(4)); break;
+    case 1: if (there) g_remove(M, x, y, 0); break;
+    case 2: if (there) g_set_rot(M, x, y, me_rand(4), 0); break;
+    case 3: if (there) g_set_flip(M, x, y, me_rand(2), 0); break;
+    case 4: if (there) g_set_sig(M, x, y, me_rand(2)); break;
+    default: if (there) g_add_in(M, x, y, 0); break;
+    }
+}
 static void maptrace(int n) {
-    int hist[256] = {0}, lit;
+    int hist[256] = {0}, lit, edits = getenv("AM_EDITS") ? atoi(getenv("AM_EDITS")) : 0, next = edits;
+    if (getenv("AM_SEED")) me_seed = (uint32_t)atoi(getenv("AM_SEED"));
     for (int i = 0; i < 3; i++) step();
     load_map(getenv("AM_MAP"), hist);
     for (int t = 0; t < n; t++) {
         if (t % 50 == 1) press_buttons();
+        if (edits && t == next) { map_edit(); next = t + 1 + (int)me_rand(3 * edits) / (me_rand(4) ? 1 : 8); }
         step(); uint64_t h = map_hash(&lit); printf("t%d %016llx lit %d\n", t, (unsigned long long)h, lit);
     }
+    fprintf(stderr, "replayed %llu of %d ticks\n", (unsigned long long)rp_total, n);
+}
+// AM_REPLAY=1: twelve small machines that loop (a signal going round four arrows, watched by detectors
+// that drive a rotator, a swap and a sender -> receiver -> mirror), traced for 1500 ticks with edits.
+// tests/run.sh runs it with loop replay on and off: both must print the same.
+static void replaytest(void) {
+    static const int U[][4] = { {0,0,1,1},{1,0,1,2},{1,1,1,3},{0,1,1,0}, {2,0,T_DETECTOR,1},{3,0,T_ROTATOR,1},{4,0,1,0},{5,0,T_DETECTOR,1},
+        {6,0,T_SENDER,1},{9,0,T_RECEIVER,1},{10,0,T_MIRROR,1},{11,0,1,1}, {0,2,T_DETECTOR,2},{0,3,T_SWAP,1},{1,3,1,0},{-1,3,2,2} };
+    enum { NU = sizeof U / sizeof *U };
+    for (int i = 0; i < 3; i++) step();
+    map_cells = malloc(12 * NU * sizeof *map_cells);
+    for (int u = 0; u < 12; u++) for (int k = 0; k < NU; k++) {
+        int x = (u % 4) * 15 - 20 + U[k][0], y = (u / 4) * 7 - 9 + U[k][1];
+        put(x, y, U[k][2], U[k][3]);
+        int32_t *q = map_cells[map_ncells++]; q[0] = x; q[1] = y; q[2] = U[k][2];
+    }
+    for (int i = 0; i < 3; i++) step();
+    for (int u = 0; u < 12; u++) g_add_in(M, map_cells[u * NU][0], map_cells[u * NU][1], 0);
+    int next = 300;
+    for (int t = 0; t < 1500; t++) {
+        if (t == next) { map_edit(); next += 1 + (int)me_rand(me_rand(3) ? 150 : 4); }
+        step(); printf("t%d %016llx\n", t, (unsigned long long)map_hash(NULL));
+    }
+    printf("replayed %llu\n", (unsigned long long)rp_total);
 }
 static uint64_t mb_game;
 static fn6 mb_orig;
@@ -689,6 +732,7 @@ static void extra(void) {
     if (getenv("AM_FMT")) { fmtcheck(); return; }
 #endif
     if (getenv("AM_MAPBENCH")) { mapbench(); return; }
+    if (getenv("AM_REPLAY")) { replaytest(); return; }
     if (getenv("AM_BENCH")) { bench(); return; }
     if (getenv("AM_NAMES")) { names(); return; }
     if (getenv("AM_MENU")) { menu(); return; }

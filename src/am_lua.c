@@ -54,6 +54,7 @@ static int l_define(lua_State *s) {
     lua_pop(s, 1);
     lua_getfield(s, 1, "toolbar"); if (!lua_isnil(s, -1)) d.toolbar = lua_toboolean(s, -1); lua_pop(s, 1);
     lua_getfield(s, 1, "tick_powered"); d.tick_powered = lua_toboolean(s, -1); lua_pop(s, 1);
+    lua_getfield(s, 1, "replay"); d.replay = lua_toboolean(s, -1); lua_pop(s, 1);
     d.tick = fn_field(s, 1, "tick");
     d.late = fn_field(s, 1, "late");
     char err[256];
@@ -177,7 +178,7 @@ static int l_will_receive(lua_State *s) { need_cb(s, "will_receive"); RET(am_wil
 static int l_in_bounds(lua_State *s)    { need_cb(s, "in_bounds"); RET(am_in_bounds(checkint(s, 1), checkint(s, 2))); }
 static int l_blocked(lua_State *s)      { need_cb(s, "blocked"); RET(am_blocked(checkint(s, 1), checkint(s, 2))); }
 static int l_claimed(lua_State *s)      { need_cb(s, "claimed"); RET(am_claimed(checkint(s, 1), checkint(s, 2))); }
-static int l_tick(lua_State *s) { lua_pushinteger(s, am_tick()); return 1; }
+static int l_tick(lua_State *s) { am_no_replay(); lua_pushinteger(s, am_tick()); return 1; }
 
 static const int DIRS[4][2] = { {0,-1}, {1,0}, {0,1}, {-1,0} };
 // arrows.front(x, y, rot [, dist]) -> x, y
@@ -219,7 +220,7 @@ static int l_arrow_index(lua_State *s) {
     case 4:
         if (!memcmp(k, "type", 4)) { lua_pushinteger(s, a->type); return 1; }
         if (!memcmp(k, "flip", 4)) { lua_pushboolean(s, a->flip); return 1; }
-        if (!memcmp(k, "tick", 4)) { lua_pushinteger(s, a->tick); return 1; }
+        if (!memcmp(k, "tick", 4)) { am_no_replay(); lua_pushinteger(s, a->tick); return 1; }
         if (!memcmp(k, "back", 4)) { lua_pushcfunction(s, l_arrow_back); return 1; }
         break;
     case 5:
@@ -239,6 +240,7 @@ static int l_arrow_index(lua_State *s) {
 }
 
 static int l_log(lua_State *s) {
+    am_no_replay();
     int n = lua_gettop(s);              // before buffinit: it may push a placeholder
     luaL_Buffer b; luaL_buffinit(s, &b);
     for (int i = 1; i <= n; i++) { if (i > 1) luaL_addchar(&b, ' '); luaL_tolstring(s, i, NULL); luaL_addvalue(&b); }
@@ -247,13 +249,38 @@ static int l_log(lua_State *s) {
     return 0;
 }
 
+// arrows.memory([ "next" ]) -> { get = f(key), set = f(key, value or nil) }: whole numbers kept by
+// arrowmods, so loop replay can check them. set returns the value that was there.
+static int l_mem_get(lua_State *s) {
+    need_cb(s, "memory: get");
+    int64_t v;
+    if (am_mem_get((int)lua_tointeger(s, lua_upvalueindex(1)), luaL_checkinteger(s, 1), &v)) lua_pushinteger(s, v); else lua_pushnil(s);
+    return 1;
+}
+static int l_mem_set(lua_State *s) {
+    need_cb(s, "memory: set");
+    int64_t old; int has = !lua_isnoneornil(s, 2);
+    lua_Integer k = luaL_checkinteger(s, 1), v = has ? luaL_checkinteger(s, 2) : 0;
+    if (am_mem_set((int)lua_tointeger(s, lua_upvalueindex(1)), k, has, v, &old)) lua_pushinteger(s, old); else lua_pushnil(s);
+    return 1;
+}
+static int l_memory(lua_State *s) {
+    static const char *const KIND[] = { "keep", "next", NULL };
+    int id = am_mem_new(luaL_checkoption(s, 1, "keep", KIND));
+    if (id < 0) return luaL_error(s, "arrows.memory: out of memory");
+    lua_createtable(s, 0, 2);
+    lua_pushinteger(s, id); lua_pushcclosure(s, l_mem_get, 1); lua_setfield(s, -2, "get");
+    lua_pushinteger(s, id); lua_pushcclosure(s, l_mem_set, 1); lua_setfield(s, -2, "set");
+    return 1;
+}
+
 static const luaL_Reg API[] = {
     {"define", l_define}, {"rules", l_rules}, {"toolbar", l_toolbar}, {"sprite", l_sprite}, {"colour", l_colour}, {"on_tick", l_on_tick},
     {"on_late", l_on_late}, {"type", l_type},
     {"set", l_set}, {"remove", l_remove}, {"move", l_move}, {"swap", l_swap}, {"rotate", l_rotate},
     {"flip", l_flip}, {"extra", l_extra}, {"signal", l_signal}, {"send", l_send}, {"will_receive", l_will_receive},
     {"in_bounds", l_in_bounds}, {"blocked", l_blocked}, {"claimed", l_claimed},
-    {"tick", l_tick}, {"front", l_front}, {"log", l_log},
+    {"memory", l_memory}, {"tick", l_tick}, {"front", l_front}, {"log", l_log},
     {NULL, NULL}
 };
 
@@ -379,6 +406,7 @@ AM_HIDDEN void am_lua_load(const char *path, const char *dir, const char *name) 
 }
 
 static void report(int ref, const char *what) {
+    am_no_replay();
     const char *m = lua_tostring(L, -1);
     if (ref >= 0 && ref < (int)(sizeof errors / sizeof *errors)) {
         if (++errors[ref] == MAX_ERRORS) { am_log("lua %s error (disabled after %d errors): %s", what, MAX_ERRORS, m); return; }

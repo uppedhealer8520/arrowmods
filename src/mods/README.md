@@ -88,6 +88,9 @@ local ID = arrows.define {
   toolbar = true,             -- put it on the toolbar's mod pages (default true)
   tick_powered = true,        -- optional (2.6): only call tick on powered arrows (big speed-up for
                               -- types that do nothing while unpowered); glow and rules still apply
+  replay = true,              -- optional (2.7, Lua): allows arrowmods to repeat this type's edits when a
+                              -- machine loops. Only for types that keep nothing in variables (use
+                              -- arrows.memory) and use no random numbers; see API.md
   sprite = "pusher.png",      -- optional, relative to the mod's folder; any size, scaled to 256x256
   rules = { ... },            -- optional, same as arrows.rules
   tick = function(a) end,     -- optional, every tick, for every arrow of this type

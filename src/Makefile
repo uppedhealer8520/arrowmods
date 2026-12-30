@@ -45,15 +45,15 @@ $(OBJ_L) $(OBJ_W) build/windows-harness:
 	mkdir -p $@
 
 COMMON := am_lua.c am_js.c am_py.c am_native.c
-build/linux/arrowmods.so: arrowmods.c $(COMMON) am_api.h am_plugin.h $(LUA_OBJ_L) $(QJS_OBJ_L) $(PPY_OBJ_L)
+build/linux/arrowmods.so: arrowmods.c am_replay.h $(COMMON) am_api.h am_plugin.h $(LUA_OBJ_L) $(QJS_OBJ_L) $(PPY_OBJ_L)
 	$(LIN_CC) $(CFLAGS) $(WARN) -fPIC -shared -o $@ arrowmods.c $(COMMON) $(LUA_OBJ_L) $(QJS_OBJ_L) $(PPY_OBJ_L) -ldl -lpthread -lm -s
-build/linux/harness.so: harness_am.c harness_extra.c arrowmods.c $(COMMON) am_api.h am_plugin.h $(LUA_OBJ_L) $(QJS_OBJ_L) $(PPY_OBJ_L)
+build/linux/harness.so: harness_am.c harness_extra.c arrowmods.c am_replay.h $(COMMON) am_api.h am_plugin.h $(LUA_OBJ_L) $(QJS_OBJ_L) $(PPY_OBJ_L)
 	$(LIN_CC) $(CFLAGS) -w -fPIC -shared -o $@ harness_am.c $(COMMON) $(LUA_OBJ_L) $(QJS_OBJ_L) $(PPY_OBJ_L) -ldl -lpthread -lm
 
 WIN_LIBS := -static -static-libgcc
-build/windows/dwmapi.dll: arrowmods.c $(COMMON) am_api.h am_plugin.h dwmapi_proxy.S dwmapi.def $(LUA_OBJ_W) $(QJS_OBJ_W) $(PPY_OBJ_W)
+build/windows/dwmapi.dll: arrowmods.c am_replay.h $(COMMON) am_api.h am_plugin.h dwmapi_proxy.S dwmapi.def $(LUA_OBJ_W) $(QJS_OBJ_W) $(PPY_OBJ_W)
 	$(WIN_CC) $(CFLAGS) $(WARN) -shared -o $@ arrowmods.c $(COMMON) dwmapi_proxy.S dwmapi.def $(LUA_OBJ_W) $(QJS_OBJ_W) $(PPY_OBJ_W) $(WIN_LIBS) -s
-build/windows-harness/dwmapi.dll: harness_am.c harness_extra.c arrowmods.c $(COMMON) am_api.h am_plugin.h dwmapi_proxy.S dwmapi.def $(LUA_OBJ_W) $(QJS_OBJ_W) $(PPY_OBJ_W) | build/windows-harness
+build/windows-harness/dwmapi.dll: harness_am.c harness_extra.c arrowmods.c am_replay.h $(COMMON) am_api.h am_plugin.h dwmapi_proxy.S dwmapi.def $(LUA_OBJ_W) $(QJS_OBJ_W) $(PPY_OBJ_W) | build/windows-harness
 	$(WIN_CC) $(CFLAGS) -w -shared -o $@ harness_am.c $(COMMON) dwmapi_proxy.S dwmapi.def $(LUA_OBJ_W) $(QJS_OBJ_W) $(PPY_OBJ_W) $(WIN_LIBS)
 
 clean:
