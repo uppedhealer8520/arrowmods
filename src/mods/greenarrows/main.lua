@@ -9,7 +9,8 @@
 local GLOW = arrows.GLOW
 local T = arrows.types
 
-local function key(x, y) return x .. "," .. y end
+-- One integer per cell (coordinates stay far below 2^21), so no string is built every tick.
+local function key(x, y) return x * 4194304 + y end
 
 -- ---------------------------------------------------------------- piston (36)
 -- Every tick it is powered, pushes the arrow in front one cell forward (into an empty cell).
@@ -80,8 +81,8 @@ arrows.define {
 local prev, fire = {}, {}   -- key -> fingerprint of the cell behind; key -> tick to fire on
 
 local function fingerprint(c)
-  if not c then return "" end
-  return c.type .. ":" .. c.rot .. ":" .. tostring(c.flip) .. ":" .. c.signal .. ":" .. c.extra
+  if not c then return -1 end
+  return (((c.type * 4 + c.rot) * 2 + (c.flip and 1 or 0)) * 256 + c.signal) * 65536 + c.extra
 end
 
 arrows.define {

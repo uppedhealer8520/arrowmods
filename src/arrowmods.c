@@ -830,23 +830,36 @@ static int sends(const uint8_t *r) {
     return ru[0] && (ru[1] == 0 || ru[1] == s);
 }
 
+// Does the arrow at r send this tick into the cell its rule reaches with this target code?
+static int feeds(const uint8_t *r, int code) {
+    if (!sends(r)) return 0;
+    const uint8_t *ru = rule(r[R_TYPE]);
+    int o = (r[R_ROT] & 3) * 2 + (r[R_FLIP] & 1);
+    int n = ru[2 + o]; if (n > 4) n = 4;
+    for (int k = 0; k < n; k++) if (ru[10 + o * 4 + k] == code) return 1;
+    return 0;
+}
+
 // How many arrows are sending into (x,y) this tick. Only the 12 cells a send rule can reach from are
 // checked.
 static int inputs_at(void *map, int32_t x, int32_t y) {
     // Cells at least two away from the chunk edge read all 12 neighbours from their own chunk.
-    uint8_t *own = NULL;
-    int lx = x & 15, ly = y & 15;
-    if (lx >= 2 && lx <= 13 && ly >= 2 && ly <= 13) own = rec_at(map, x, y);
-    int found = 0;
+    int lx = x & 15, ly = y & 15, found = 0;
+    if (lx >= 2 && lx <= 13 && ly >= 2 && ly <= 13) {
+        const uint8_t *own = rec_at(map, x, y);
+        if (!own) return 0;                        // no chunk, so no neighbours either
+        // Most cells have no lit neighbour: look at the 12 signal bytes before anything else.
+        #define SIG(dx, dy) own[((dy) * 16 + (dx)) * 12 + R_SIGNAL]
+        if (!(SIG(0,-1) | SIG(1,0) | SIG(0,1) | SIG(-1,0) | SIG(1,-1) | SIG(1,1) | SIG(-1,1) | SIG(-1,-1) |
+              SIG(0,-2) | SIG(2,0) | SIG(0,2) | SIG(-2,0))) return 0;
+        #undef SIG
+        for (int code = 0; code < 12; code++)
+            found += feeds(own - (CODE_OFF[code][1] * 16 + CODE_OFF[code][0]) * 12, code);
+        return found;
+    }
     for (int code = 0; code < 12; code++) {
-        int32_t sx = x - CODE_OFF[code][0], sy = y - CODE_OFF[code][1];
-        uint8_t *r = own ? own - (CODE_OFF[code][1] * 16 + CODE_OFF[code][0]) * 12 : rec_at(map, sx, sy);
-        if (!r || !r[R_TYPE]) continue;
-        if (!sends(r)) continue;
-        const uint8_t *ru = rule(r[R_TYPE]);
-        int o = (r[R_ROT] & 3) * 2 + (r[R_FLIP] & 1);
-        int n = ru[2 + o]; if (n > 4) n = 4;
-        for (int k = 0; k < n; k++) if (ru[10 + o * 4 + k] == code) { found++; break; }
+        const uint8_t *r = rec_at(map, x - CODE_OFF[code][0], y - CODE_OFF[code][1]);
+        if (r) found += feeds(r, code);
     }
     return found;
 }

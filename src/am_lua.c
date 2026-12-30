@@ -304,9 +304,12 @@ static void init_state(void) {
     lua_pushinteger(L, AM_API_VERSION); lua_setfield(L, -2, "API");
     lua_setglobal(L, "arrows");
 
-    // the reused arrow table: it carries no fields; its metatable __index resolves a.x / a.powered
+    // the reused arrow table: it carries no data fields; its metatable __index resolves a.x / a.powered
     // / ... and the front/back methods lazily from cur_arrow (see l_arrow_index and am_lua_tick).
+    // front and back are plain fields, so calling them skips the __index call.
     lua_newtable(L);
+    lua_pushcfunction(L, l_arrow_front); lua_setfield(L, -2, "front");
+    lua_pushcfunction(L, l_arrow_back); lua_setfield(L, -2, "back");
     lua_newtable(L);
     lua_pushcfunction(L, l_arrow_index); lua_setfield(L, -2, "__index");
     lua_setmetatable(L, -2);

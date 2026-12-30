@@ -591,7 +591,7 @@ static size_t load_map(const char *file, int *hist) {
 static void press_buttons(void) {
     for (size_t i = 0; i < map_ncells; i++) if (map_cells[i][2] == 21 || map_cells[i][2] == 24) g_add_in(M, map_cells[i][0], map_cells[i][1], 0);
 }
-// Checksum of every arrow's type, rotation and signal, independent of chunk order.
+// Checksum of every arrow (type, rotation, flip, extra, signal), independent of chunk order.
 static uint64_t map_hash(int *lit) {
     uint8_t *mp = (uint8_t *)M, *ctrl = *(uint8_t **)(mp + MAP_CTRL); size_t mask = *(size_t *)(mp + MAP_MASK);
     uint64_t sum = 0; int n = 0;
@@ -602,7 +602,7 @@ static uint64_t map_hash(int *lit) {
         for (uint32_t idx = 0; idx < 256; idx++) {
             uint8_t *r = c + CH_CELLS + idx * 12;
             if (!r[R_TYPE]) continue;
-            uint64_t h = ((uint64_t)(cx * 65537u + cy) << 32) ^ (idx << 20) ^ ((uint32_t)r[R_TYPE] << 12) ^ ((r[R_ROT] & 3u) << 8) ^ r[R_SIGNAL];
+            uint64_t h = ((uint64_t)(cx * 65537u + cy) << 32) ^ (idx << 20) ^ ((uint32_t)r[R_TYPE] << 12) ^ ((r[R_ROT] & 3u) << 8) ^ ((r[R_FLIP] & 1u) << 10) ^ r[R_SIGNAL] ^ ((uint64_t)*(uint16_t *)r << 40);
             h = (h ^ (h >> 30)) * 0xbf58476d1ce4e5b9ull; h = (h ^ (h >> 27)) * 0x94d049bb133111ebull; sum += h ^ (h >> 31);
             n += r[R_SIGNAL] != 0;
         }
@@ -612,12 +612,53 @@ static uint64_t map_hash(int *lit) {
 }
 // AM_MAPBENCH=1: tick a real map (AM_MAP) for about AM_BENCH_MS milliseconds after a warm-up and
 // split the time between the game's tick and arrowmods.
+// AM_PROF=file (Linux): sample the call stack every CPU millisecond while the map bench is timed;
+// tests/prof.py turns the file into a per-function report.
+#ifndef _WIN32
+#include <errno.h>
+#include <execinfo.h>
+#include <signal.h>
+#include <sys/time.h>
+#define PROF_DEPTH 16
+static void *prof_s[20000][PROF_DEPTH]; static int prof_cnt;
+static void prof_hit(int sig) { (void)sig; int e = errno; if (prof_cnt < 20000) backtrace(prof_s[prof_cnt++], PROF_DEPTH); errno = e; }
+static void prof_run(int on) {
+    if (!getenv("AM_PROF")) return;
+    void *warm[4]; backtrace(warm, 4);          // loads the unwinder outside the signal handler
+    signal(SIGPROF, prof_hit);
+    struct itimerval it = { { 0, on ? 1000 : 0 }, { 0, on ? 1000 : 0 } }; setitimer(ITIMER_PROF, &it, NULL);
+    if (on) return;
+    FILE *f = fopen(getenv("AM_PROF"), "w"); if (!f) return;
+    for (int i = 0; i < prof_cnt; i++) {
+        for (int k = 2; k < PROF_DEPTH && prof_s[i][k]; k++) {   // 0, 1: the handler and the signal frame
+            Dl_info d; if (!dladdr(prof_s[i][k], &d)) continue;
+            fprintf(f, "%s+%lx ", strrchr(d.dli_fname, '/') ? strrchr(d.dli_fname, '/') + 1 : d.dli_fname, (long)((char *)prof_s[i][k] - (char *)d.dli_fbase));
+        }
+        fputc('\n', f);
+    }
+    fclose(f);
+}
+#else
+static void prof_run(int on) { (void)on; }
+#endif
+// AM_TRACE=n: instead of timing, print the map's checksum after each of n ticks (buttons are pressed
+// every 50 ticks). Two builds that behave the same print the same lines.
+static void maptrace(int n) {
+    int hist[256] = {0}, lit;
+    for (int i = 0; i < 3; i++) step();
+    load_map(getenv("AM_MAP"), hist);
+    for (int t = 0; t < n; t++) {
+        if (t % 50 == 1) press_buttons();
+        step(); uint64_t h = map_hash(&lit); printf("t%d %016llx lit %d\n", t, (unsigned long long)h, lit);
+    }
+}
 static uint64_t mb_game;
 static fn6 mb_orig;
 static void *mb_ut(void *a, void *b, void *c, void *d, void *e, void *f) {
     uint64_t t = now_ns(); void *r = mb_orig(a, b, c, d, e, f); mb_game += now_ns() - t; return r;
 }
 static void mapbench(void) {
+    if (getenv("AM_TRACE")) { maptrace(atoi(getenv("AM_TRACE"))); return; }
     int hist[256] = {0};
     for (int i = 0; i < 3; i++) step();
     size_t cells = load_map(getenv("AM_MAP"), hist);
@@ -626,9 +667,11 @@ static void mapbench(void) {
     step(); press_buttons();
     for (int i = 0; i < warm; i++) step();
     mb_orig = orig_ut[0]; orig_ut[0] = mb_ut;
+    prof_run(1);
     uint64_t t0 = now_ns(), n = 0;
     while (now_ns() - t0 < (uint64_t)ms * 1000000ull || n < 20) { step(); n++; }
     double us = (now_ns() - t0) / 1e3 / n, game = mb_game / 1e3 / n;
+    prof_run(0);
     map_hash(&lit);
     printf("cells %zu mod %d lit %d | tick %.1f us: game %.1f (%.0f%%) mods %.1f | %.0f TPS\n", cells, mods, lit, us, game, 100 * game / us, us - game, 1e6 / us);
     printf("types:"); for (int t = 1; t < 256; t++) if (hist[t] && (t > 34 || (t >= 22 && t <= 33))) printf(" %d:%d", t, hist[t]); printf("\n");
