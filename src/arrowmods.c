@@ -688,7 +688,11 @@ typedef struct {
     // for loop replay: which map this is, and sums of the projectile hits (for tick hit_due), signals
     // put into managed arrows (sent_due) and "next" memory (pulse_due)
     uint32_t id, hit_due, sent_due, pulse_due; H2 hit_sum, sent_sum, pulse_sum;
+    // locked cells (arrows.lock): lk = this tick's with what they hold, lk_next = asked for tick lk_due
+    struct Lock *lk, *lk_next; size_t nlk, caplk, nlkn, caplkn; uint32_t lk_due; H2 lk_sum;
 } MapSt;
+// A cell that keeps its state for a tick. type 0: nothing was there when the tick began.
+typedef struct Lock { int32_t x, y; uint8_t type, sig; } Lock;
 #define NMAPS 8
 static MapSt maps[NMAPS];
 static uint32_t g_epoch = 1;      // bumped by bulk edits; a map whose epoch differs is rescanned
@@ -711,12 +715,14 @@ static MapSt *map_get(void *map) {
         for (int i = 1; i < NMAPS; i++) if (maps[i].used_at < m->used_at) m = &maps[i];
         for (size_t i = 0; i < m->n; i++) if (m->g[i].s) m->g[i].s->listed = 0;
         Pos *g = m->g; size_t cap = m->cap;
+        free(m->lk); free(m->lk_next);
         memset(m, 0, sizeof *m);
         m->map = map; m->g = g; m->cap = cap; m->id = ++map_ids;      // epoch 0 -> rescanned on first use
     }
     m->used_at = ++use_clock;
     return m;
 }
+static Lock *lock_at(int32_t x, int32_t y);
 static void sum_for(uint32_t *due, H2 *sum, uint32_t t, int32_t x, int32_t y) {
     if (*due != t) { *due = t; *sum = (H2){0}; }
     h2_add(sum, h2_of((uint64_t)(uint32_t)x << 32 | (uint32_t)y, 0, 0));
@@ -782,6 +788,54 @@ static void refresh(MapSt *m) {
     m->n = keep;
 }
 
+// ---- locked cells (2.7). A mod locks a cell for the next tick, the same delay as a signal; while
+// locked, its arrow keeps the signal it had (tick() puts it back after the game's own tick), a mod
+// arrow keeps the power it had, and edits by mods are refused. Players can still edit it.
+static struct { int32_t x, y; uint32_t gen, i; } *lkt; static size_t lktcap; static uint32_t lkt_gen;   // the running map's lk by cell
+static Lock *lkt_base;
+static size_t lkt_slot(int32_t x, int32_t y) {
+    size_t h = (size_t)mix64((uint64_t)(uint32_t)x << 32 | (uint32_t)y) & (lktcap - 1);
+    while (lkt[h].gen == lkt_gen && (lkt[h].x != x || lkt[h].y != y)) h = (h + 1) & (lktcap - 1);
+    return h;
+}
+static Lock *lock_at(int32_t x, int32_t y) {                  // only valid between lock_begin and the end of that map's tick
+    if (!lktcap || !lkt_base) return NULL;
+    size_t h = lkt_slot(x, y);
+    return lkt[h].gen == lkt_gen ? &lkt_base[lkt[h].i] : NULL;
+}
+static void lock_begin(MapSt *m, uint32_t tk) {               // the locks asked for tick tk take effect
+    m->nlk = 0; m->lk_sum = (H2){0}; lkt_base = NULL;
+    if (!m->nlkn || m->lk_due != tk) { m->nlkn = 0; return; }
+    Lock *l = m->lk; size_t c = m->caplk;
+    m->lk = m->lk_next; m->caplk = m->caplkn; m->lk_next = l; m->caplkn = c;
+    size_t n = m->nlkn; m->nlkn = 0;
+    if (n * 2 > lktcap) {
+        size_t cap = lktcap ? lktcap : 64; while (cap < n * 2) cap *= 2;
+        void *p = calloc(cap, sizeof *lkt); if (!p) return;
+        free(lkt); lkt = p; lktcap = cap; lkt_gen = 0;
+    }
+    if (++lkt_gen == 0) { memset(lkt, 0, lktcap * sizeof *lkt); lkt_gen = 1; }
+    lkt_base = m->lk;
+    for (size_t i = 0; i < n; i++) {
+        Lock k = m->lk[i];
+        size_t h = lkt_slot(k.x, k.y);
+        if (lkt[h].gen == lkt_gen) continue;                  // two locks on one cell
+        const uint8_t *r = rec_at(m->map, k.x, k.y);
+        k.type = r ? r[R_TYPE] : 0; k.sig = r ? r[R_SIGNAL] : 0;
+        const St *s = managed(k.type) ? st_find(m->map, k.x, k.y) : NULL;   // what a mod arrow is held at
+        h2_add(&m->lk_sum, h2_of((uint64_t)(uint32_t)k.x << 32 | (uint32_t)k.y, 3, s && s->ptick + 1 == tk ? (uint64_t)(uint32_t)s->inputs : 0));
+        lkt[h].x = k.x; lkt[h].y = k.y; lkt[h].gen = lkt_gen; lkt[h].i = (uint32_t)m->nlk;
+        m->lk[m->nlk++] = k;
+    }
+}
+static void lock_hold(MapSt *m) {                             // after the game's tick: signals back to what they were
+    for (size_t i = 0; i < m->nlk; i++) {
+        const Lock *k = &m->lk[i];
+        const uint8_t *r = k->type ? rec_at(m->map, k->x, k->y) : NULL;
+        if (r && r[R_TYPE] == k->type && r[R_SIGNAL] != k->sig) g_set_sig(m->map, k->x, k->y, k->sig);
+    }
+}
+
 // Engine write points. set_arrow_type_and_data adds a managed arrow to its map's list directly;
 // bulk operations make every map rescan on its next tick.
 HIDDEN void note_set_type(void *map, int32_t x, int32_t y, uint32_t type) {
@@ -818,7 +872,7 @@ HIDDEN void note_proj(void *map, uint8_t *chunk, int32_t x, int32_t y) {
     St *s = m ? st_find(map, gx, gy) : NULL;
     // Called by the engine during tick N, after power was worked out for N: a normal arrow hit now
     // lights in this same tick, so the arrow is powered now, before the tick callbacks run.
-    if (s) { sum_for(&m->hit_due, &m->hit_sum, m->tick, gx, gy); s->hit_tick = m->tick; if (s->ptick == m->tick) { s->powered = 1; s->inputs++; } }
+    if (s && !(m->nlk && lock_at(gx, gy))) { sum_for(&m->hit_due, &m->hit_sum, m->tick, gx, gy); s->hit_tick = m->tick; if (s->ptick == m->tick) { s->powered = 1; s->inputs++; } }
     UNLOCK();
     if (debug >= 2) logf_("projectile hits type %d at (%d,%d)\n", t, gx, gy);
 }
@@ -951,7 +1005,8 @@ static Claim *claim_find(int32_t x, int32_t y) {
     return NULL;
 }
 // claimed by someone other than the current callback
-static int claimed_at(int32_t x, int32_t y) { Claim *c = claim_find(x, y); return c && c->owner != cl_owner; }
+// ... or locked: every edit that checks claims is refused on a locked cell
+static int claimed_at(int32_t x, int32_t y) { if (lkt_base && lock_at(x, y)) return 1; Claim *c = claim_find(x, y); return c && c->owner != cl_owner; }
 static void claim(int32_t x, int32_t y) {
     if (claim_find(x, y)) return;
     if ((clcount + 1) * 2 > clcap) {
@@ -1023,10 +1078,10 @@ HIDDEN int am_q_swap(int32_t x1, int32_t y1, int32_t x2, int32_t y2) {
     return q_push(Q_SWAP, x1, y1, x2, y2, 0, 0);
 }
 HIDDEN int am_q_extra(int32_t x, int32_t y, int extra) {
-    return cur_map && present_at(x, y) && q_push(Q_EXTRA, x, y, extra & 0xffff, 0, 0, 0);
+    return cur_map && present_at(x, y) && !lock_at(x, y) && q_push(Q_EXTRA, x, y, extra & 0xffff, 0, 0, 0);
 }
 HIDDEN int am_q_signal(int32_t x, int32_t y, int colour) {
-    return cur_map && present_at(x, y) && q_push(Q_SIGNAL, x, y, colour & 0xff, 0, 0, 0);
+    return cur_map && present_at(x, y) && !lock_at(x, y) && q_push(Q_SIGNAL, x, y, colour & 0xff, 0, 0, 0);
 }
 HIDDEN int am_q_send(int32_t x, int32_t y) { return cur_map && q_push(Q_SEND, x, y, 0, 0, 0, 0); }
 
@@ -1053,6 +1108,22 @@ HIDDEN int am_in_bounds(int32_t x, int32_t y) { return cur_map ? in_bounds(cur_m
 static void rp_blocked_read(int32_t x, int32_t y, int yes);
 HIDDEN int am_blocked(int32_t x, int32_t y) { int b = cur_map ? g_blocked(cur_map, x, y) != 0 : 0; memo_reset(); if (rp_pass >= 0) rp_blocked_read(x, y, b); return b; }
 HIDDEN int am_claimed(int32_t x, int32_t y) { return cur_map ? claimed_at(x, y) : 0; }
+HIDDEN int am_locked(int32_t x, int32_t y) { return cur_map && lock_at(x, y) != NULL; }
+static void rp_note_lock(int32_t x, int32_t y);
+HIDDEN int am_lock(int32_t x, int32_t y) {
+    MapSt *m = cur_ms;
+    if (!m) return 0;
+    if (m->lk_due != cur_tick + 1) { m->lk_due = cur_tick + 1; m->nlkn = 0; }
+    if (m->nlkn == m->caplkn) {
+        size_t n = m->caplkn ? m->caplkn * 2 : 32;
+        Lock *p = realloc(m->lk_next, n * sizeof *p);
+        if (!p) return 0;
+        m->lk_next = p; m->caplkn = n;
+    }
+    m->lk_next[m->nlkn++] = (Lock){ x, y, 0, 0 };
+    if (rp_pass >= 0) rp_note_lock(x, y);
+    return 1;
+}
 
 static void dump_cell(const char *tag, void *map, int32_t x, int32_t y) {
     uint8_t *r = rec_at(map, x, y);
@@ -1174,12 +1245,18 @@ static void pre_tick(void *map) {
     refresh(m);
     if (debug >= 3) prof_refresh += now_ns() - pr0;
     uint32_t tk = ++m->tick;
+    lock_begin(m, tk);
     uint64_t pi0 = debug >= 3 ? now_ns() : 0;
     if (rp_pre(m, tk)) return;
     for (size_t i = 0; i < m->n; i++) {
         Pos p = m->g[i];
         St *s = p.s;
         if (!s) continue;
+        if (m->nlk && lock_at(p.x, p.y)) {                    // held: the power it had last tick
+            if (s->ptick + 1 != tk) s->inputs = 0;
+            s->powered = s->inputs > 0; s->ptick = tk;
+            continue;
+        }
         s->inputs = inputs_rec(map, p.x, p.y, p.r) + (s->push_tick == tk ? s->pushes : 0);
         if (s->inputs) {
             int b = g_blocked(map, p.x, p.y) != 0;
@@ -1199,7 +1276,9 @@ static void pre_tick(void *map) {
 static void post_tick(void *map) {
     memo_reset();
     MapSt *m = map_find(map);
-    if (!m || !rules_ready() || (!m->n && !ngcb && !nlcb)) return;
+    if (!m || !rules_ready()) return;
+    if (m->nlk) lock_hold(m);
+    if (!m->n && !ngcb && !nlcb) return;
 
     // 1. glow + soft sends + tick callbacks (edits are queued and claim cells)
     size_t ng = m->n;
@@ -1310,6 +1389,7 @@ static void *tick(int v, void *map, void *a2, void *a3, void *a4, void *a5, void
     uint64_t t2 = debug ? now_ns() : 0;
     LOCK();
     post_tick(map);
+    lkt_base = NULL;
     UNLOCK();
     if (debug) {
         uint64_t t3 = now_ns();

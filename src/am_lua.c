@@ -179,6 +179,8 @@ static int l_send(lua_State *s)   { need_cb(s, "send");   RET(am_q_send(checkint
 static int l_will_receive(lua_State *s) { need_cb(s, "will_receive"); RET(am_will_receive(checkint(s, 1), checkint(s, 2))); }
 static int l_in_bounds(lua_State *s)    { need_cb(s, "in_bounds"); RET(am_in_bounds(checkint(s, 1), checkint(s, 2))); }
 static int l_blocked(lua_State *s)      { need_cb(s, "blocked"); RET(am_blocked(checkint(s, 1), checkint(s, 2))); }
+static int l_lock(lua_State *s)         { need_cb(s, "lock"); RET(am_lock(checkint(s, 1), checkint(s, 2))); }
+static int l_locked(lua_State *s)       { need_cb(s, "locked"); RET(am_locked(checkint(s, 1), checkint(s, 2))); }
 static int l_claimed(lua_State *s)      { need_cb(s, "claimed"); RET(am_claimed(checkint(s, 1), checkint(s, 2))); }
 static int l_tick(lua_State *s) { am_no_replay(); lua_pushinteger(s, am_tick()); return 1; }
 
@@ -231,6 +233,7 @@ static int l_arrow_index(lua_State *s) {
         break;
     case 6:
         if (!memcmp(k, "signal", 6)) { lua_pushinteger(s, a->signal); return 1; }
+        if (!memcmp(k, "locked", 6)) { lua_pushboolean(s, am_locked(a->x, a->y)); return 1; }
         if (!memcmp(k, "inputs", 6)) { lua_pushinteger(s, a->inputs); return 1; }
         break;
     case 7:
@@ -281,7 +284,7 @@ static const luaL_Reg API[] = {
     {"on_late", l_on_late}, {"type", l_type},
     {"set", l_set}, {"remove", l_remove}, {"move", l_move}, {"swap", l_swap}, {"rotate", l_rotate},
     {"flip", l_flip}, {"extra", l_extra}, {"signal", l_signal}, {"send", l_send}, {"will_receive", l_will_receive},
-    {"in_bounds", l_in_bounds}, {"blocked", l_blocked}, {"claimed", l_claimed},
+    {"in_bounds", l_in_bounds}, {"blocked", l_blocked}, {"claimed", l_claimed}, {"lock", l_lock}, {"locked", l_locked},
     {"memory", l_memory}, {"tick", l_tick}, {"front", l_front}, {"log", l_log},
     {NULL, NULL}
 };

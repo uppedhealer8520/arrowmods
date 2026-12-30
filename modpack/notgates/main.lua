@@ -22,7 +22,12 @@ local function define_gate(key, name, sprite, when, fires)
     desc = "Sends a signal forwards.",
     sprite = sprite,
     glow = false,           -- the glow follows the output, not the input: set by hand below
+    replay = true,
     tick = function(a)
+      if a.locked then         -- frozen by a lock arrow: a gate that is on keeps sending
+        if a.signal ~= 0 then arrows.send(a:front(1)) end
+        return
+      end
       local on = not arrows.blocked(a.x, a.y) and fires(a.inputs)
       if on then arrows.send(a:front(1)) end
       local want = on and YELLOW or 0

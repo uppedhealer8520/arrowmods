@@ -52,6 +52,9 @@ AM_HIDDEN int am_q_send(int32_t x, int32_t y);             // deliver a signal i
 AM_HIDDEN int am_mem_new(int next);                        // a store's number, or -1
 AM_HIDDEN int am_mem_get(int store, int64_t k, int64_t *v);
 AM_HIDDEN int am_mem_set(int store, int64_t k, int has, int64_t v, int64_t *old);
+// 2.7: lock a cell for the next tick (keeps its signal and power, refuses edits by mods).
+AM_HIDDEN int am_lock(int32_t x, int32_t y);
+AM_HIDDEN int am_locked(int32_t x, int32_t y);             // it is locked in this tick
 AM_HIDDEN void am_no_replay(void);                         // the running callback did something a replay would miss
 
 #define AM_GLOW_GREEN 4

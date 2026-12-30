@@ -672,6 +672,70 @@ static void maptrace(int n) {
     }
     fprintf(stderr, "replayed %llu of %d ticks\n", (unsigned long long)rp_total, n);
 }
+// AM_LOCK=1: the lock mod (modpack/lock) with every game arrow type and with mod arrows.
+static int lk_id;
+static int sig_at(int x, int y) { uint8_t *r = rec_at(M, x, y); return r && r[R_TYPE] ? r[R_SIGNAL] : -1; }
+static void trace_cell(const char *what, int x, int y, int n, int lx, int ly, int from, int to, int px, int py, int pf, int pt) {
+    printf("  %s:", what);                        // lock (lx,ly) powered in from..to, (px,py) fed in pf..pt
+    for (int t = 0; t < n; t++) {
+        if (t >= from && t <= to) g_add_in(M, lx, ly, 0);
+        if (t >= pf && t <= pt) g_add_in(M, px, py, 0);
+        step(); printf(" %d/%d", sig_at(x, y), sig_at(x + 1, y));
+    }
+    printf("\n");
+}
+static void locktest(void) {
+    lk_id = am_type_lookup("lock:lock");
+    printf("lock found: %d\n", lk_id != 0);
+    for (int i = 0; i < 3; i++) step();
+    // every game type at (0,y), facing right, with the lock on a side the type does not send to (an arrow
+    // that feeds its own lock keeps it on). Shown as signal / signal of the plain arrow in front
+    static const int SIDE[4][2] = { {0,1},{-1,0},{0,-1},{1,0} };
+    for (int t = 1; t < AM_FIRST_MOD; t++) {
+        if (t == T_SCRIPT || t == T_PROJECTILE || t == T_MESSAGE || t == T_FLASH || t == 20) continue;   // 20 is random
+        int y = t * 6, k = 0;
+        for (; k < 3; k++) {
+            int into = 0;
+            for (int c = 0; c < 12; c++) if (send_tab[t].to[2] >> c & 1 && CODE_OFF[c][0] == SIDE[k][0] && CODE_OFF[c][1] == SIDE[k][1]) into = 1;
+            if (!into) break;
+        }
+        int lx = SIDE[k][0], ly = y + SIDE[k][1];
+        put(0, y, t, 1); put(lx, ly, lk_id, k); put(100, y, t, 1);
+        if (k < 3) put(1, y, T_NORMAL, 1);
+        put(101, y, T_NORMAL, 1);
+        for (int i = 0; i < 4; i++) step();
+        printf("== type %d, lock on side %d\n", t, k);
+        trace_cell("unlocked, fed 2-4        ", 100, y, 12, 0, 0, 1, 0, 100, y, 2, 4);
+        trace_cell("unlocked, fed 0-3        ", 100, y, 14, 0, 0, 1, 0, 100, y, 0, 3);
+        trace_cell("locked 0-8, fed 2-4      ", 0, y, 12, lx, ly, 0, 8, 0, y, 2, 4);
+        trace_cell("fed 0-3, locked 2-8      ", 0, y, 14, lx, ly, 2, 8, 0, y, 0, 3);
+        trace_cell("fed 1, locked 1-6        ", 0, y, 14, lx, ly, 1, 6, 0, y, 1, 1);
+    }
+    // mod arrows: P acts on X at (1,y); X is locked from below while P is powered, then released
+    static const struct { const char *n; int p; } A[] = { {"rotator", T_ROTATOR}, {"mirror", T_MIRROR}, {"swap", T_SWAP}, {"piston", T_PISTON} };
+    for (int k = 0; k < 4; k++) {
+        int y = 400 + k * 6;
+        put(0, y, A[k].p, 1); put(1, y, T_NORMAL, 0); put(1, y + 1, lk_id, 0);
+        for (int i = 0; i < 3; i++) step();
+        printf("== %s against a locked arrow (locked ticks 1-5)\n", A[k].n);
+        const int c[][2] = { {-1,y},{0,y},{1,y},{2,y},{1,y+1} };
+        for (int t = 0; t < 9; t++) { if (t < 5) g_add_in(M, 1, y + 1, 0); if (t >= 2 && t <= 6) g_add_in(M, 0, y, 0); step(); show(t, c, 5); }
+    }
+    // a locked mod arrow keeps the power it had: a lit rotator keeps turning, an unlit one does nothing
+    for (int lit = 0; lit < 2; lit++) {
+        int y = 440 + lit * 6;
+        put(0, y, T_ROTATOR, 1); put(1, y, T_NORMAL, 0); put(0, y + 1, lk_id, 0);
+        for (int i = 0; i < 3; i++) step();
+        printf("== rotator locked while %s\n", lit ? "lit" : "unlit");
+        const int c[][2] = { {0,y},{1,y},{0,y+1} };
+        for (int t = 0; t < 9; t++) { if (t >= 1 && t <= 4) g_add_in(M, 0, y + 1, 0); if (lit ? t == 1 || t == 2 : t == 3) g_add_in(M, 0, y, 0); step(); show(t, c, 3); }
+    }
+    // two locks facing each other, one powered; and an empty cell in front of a lock
+    put(0, 460, lk_id, 1); put(1, 460, lk_id, 3); put(0, 466, lk_id, 1);
+    for (int i = 0; i < 3; i++) step();
+    { const int c[][2] = { {0,460},{1,460},{0,466},{1,466} }; printf("== locks facing each other; lock on an empty cell\n");
+      for (int t = 0; t < 7; t++) { if (t == 1 || t == 2) { g_add_in(M, 0, 460, 0); g_add_in(M, 0, 466, 0); } if (t == 3) g_add_in(M, 1, 460, 0); step(); show(t, c, 4); } }
+}
 // AM_REPLAY=1: twelve small machines that loop (a signal going round four arrows, watched by detectors
 // that drive a rotator, a swap and a sender -> receiver -> mirror), traced for 1500 ticks with edits.
 // tests/run.sh runs it with loop replay on and off: both must print the same.
@@ -679,20 +743,56 @@ static void replaytest(void) {
     static const int U[][4] = { {0,0,1,1},{1,0,1,2},{1,1,1,3},{0,1,1,0}, {2,0,T_DETECTOR,1},{3,0,T_ROTATOR,1},{4,0,1,0},{5,0,T_DETECTOR,1},
         {6,0,T_SENDER,1},{9,0,T_RECEIVER,1},{10,0,T_MIRROR,1},{11,0,1,1}, {0,2,T_DETECTOR,2},{0,3,T_SWAP,1},{1,3,1,0},{-1,3,2,2} };
     enum { NU = sizeof U / sizeof *U };
+    // four more: an XNOR gate feeding itself round a ring, a rotator, and a lock on the arrow it turns
+    int xnor = am_type_lookup("notgates:xnor"), lock = am_type_lookup("lock:lock");
+    const int V[][4] = { {0,0,xnor,1},{1,0,1,2},{1,1,1,3},{0,1,1,0}, {2,0,T_DETECTOR,1},{3,0,T_ROTATOR,1},{4,0,1,0}, {2,1,T_DETECTOR,1},{3,1,1,1},{4,1,lock,0} };
+    enum { NV = sizeof V / sizeof *V };
+    int hard = atoi(getenv("AM_REPLAY")) > 1, restored = 0, asked = 0;
     for (int i = 0; i < 3; i++) step();
-    map_cells = malloc(12 * NU * sizeof *map_cells);
+    map_cells = malloc((12 * NU + 4 * NV) * sizeof *map_cells);
     for (int u = 0; u < 12; u++) for (int k = 0; k < NU; k++) {
         int x = (u % 4) * 15 - 20 + U[k][0], y = (u / 4) * 7 - 9 + U[k][1];
         put(x, y, U[k][2], U[k][3]);
         int32_t *q = map_cells[map_ncells++]; q[0] = x; q[1] = y; q[2] = U[k][2];
     }
+    if (xnor && lock) for (int u = 0; u < 4; u++) for (int k = 0; k < NV; k++) {
+        int x = u * 15 - 20 + V[k][0], y = 20 + V[k][1];
+        put(x, y, V[k][2], V[k][3]);
+        int32_t *q = map_cells[map_ncells++]; q[0] = x; q[1] = y; q[2] = V[k][2];
+    }
     for (int i = 0; i < 3; i++) step();
     for (int u = 0; u < 12; u++) g_add_in(M, map_cells[u * NU][0], map_cells[u * NU][1], 0);
     int next = 300;
-    for (int t = 0; t < 1500; t++) {
+    int T = hard ? 4000 : 1500;
+    for (int t = 0; t < T; t++) {
         if (t == next) { map_edit(); next += 1 + (int)me_rand(me_rand(3) ? 150 : 4); }
+#ifndef _WIN32
+        // hard (Linux addresses only): restart (N), a step back, saving, and a second map ticking meanwhile
+        if (hard && t % 160 == 159) switch (t / 160 % 4) {
+        case 0: ((void (*)(void *))(base + 0x487ddf0))(M); break;
+        case 1: {
+            uint64_t snap[16] = {0}; ((void (*)(void *, void *))(base + 0x4876990))(snap, M);
+            for (int i = 0; i < (t / 640 % 2 ? 0 : 3); i++) step();
+            asked++; restored += ((int (*)(void *, void *))(base + FN[F_SNAPSHOT].va))(M, snap) & 1; break;
+        }
+        case 2: {
+            static uint8_t ent[4096][16], out[1 << 16]; memset(out, 0, sizeof out); uint32_t cnt = 0; VecU8 enc = {0};
+            ((build_save_fn)(base + VA_BUILD_SAVE))(out, ent, collect_chunks(M, ent, 4096), NULL, NULL, NULL, &cnt, (void *)(base + VA_IS_SAVEABLE));
+            ((encode_save_fn)(base + VA_ENCODE_SAVE))(&enc, out);
+            uint64_t h = 1; for (size_t i = 0; i < enc.len; i++) h = (h ^ enc.ptr[i]) * 0x100000001b3ull;
+            printf("tsave %zu %016llx\n", enc.len, (unsigned long long)h); break;
+        }
+        case 3: {
+            void *was = M; M = calloc(1, 1 << 20); ((map_new_fn)(base + VA_MAP_NEW))(M);
+            for (int k = 0; k < NU; k++) put(U[k][0], U[k][1], U[k][2], U[k][3]);
+            for (int i = 0; i < 40; i++) { if (i == 3) g_add_in(M, 0, 0, 0); step(); if (i > 20) { void *o = M; M = was; step(); M = o; } }
+            printf("tmap %016llx\n", (unsigned long long)map_hash(NULL)); M = was; break;
+        }
+        }
+#endif
         step(); printf("t%d %016llx\n", t, (unsigned long long)map_hash(NULL));
     }
+    if (hard) printf("step back: %d of %d restored\n", restored, asked);
     printf("replayed %llu\n", (unsigned long long)rp_total);
 }
 static uint64_t mb_game;
@@ -733,6 +833,7 @@ static void extra(void) {
 #endif
     if (getenv("AM_MAPBENCH")) { mapbench(); return; }
     if (getenv("AM_REPLAY")) { replaytest(); return; }
+    if (getenv("AM_LOCK")) { locktest(); return; }
     if (getenv("AM_BENCH")) { bench(); return; }
     if (getenv("AM_NAMES")) { names(); return; }
     if (getenv("AM_MENU")) { menu(); return; }

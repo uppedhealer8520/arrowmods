@@ -38,7 +38,9 @@ only works on a machine set up that way.
   hook on add_incoming_signal) and projectiles (hook on projectile_incoming, `hit` flag).
 - Main menu: the build label gets "arrowmods 2.7: N mods[, N failed, see log]".
 - No arrow behaviour of its own. The green and wireless arrows are the `greenarrows` mod
-  (src/mods/greenarrows, priority 100, rows F8 and F9).
+  (src/mods/greenarrows, priority 100, rows F8 and F9). The other mods are in modpack/ and released
+  as their own zip.
+- `tools/pack.sh` builds the release zips into dist/<version>/.
 
 ## Known issues and open work
 

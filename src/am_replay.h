@@ -6,8 +6,8 @@
 // worked out again. The game's own tick always runs, and the edits go through apply_edits as usual.
 //
 // A recorded tick is only used when everything its callbacks read is the same as when it was recorded:
-// every chunk they looked at, the arrow list and its order, signals sent or clicked in, projectile
-// hits, blocked cells, and the mods' memory (arrows.memory). That is checked on every tick, by a
+// every chunk they looked at, the arrow list and its order, signals sent or clicked in, locked
+// cells, projectile hits, blocked cells, and the mods' memory (arrows.memory). That is checked on every tick, by a
 // 128-bit checksum. Anything else (an edit, a click, another signal) runs the callbacks as usual.
 //
 // Only types defined with replay = true take part: one callback of any other type, any
@@ -51,11 +51,12 @@ static H2 chunk_sum(void *map, int32_t cx, int32_t cy) {
 
 // ---- the recording
 typedef struct { int32_t x, y; uint8_t v; } RGlow;            // v: the glow set / the blocked answer
-typedef struct { int32_t cx, cy; } RChunk;
+typedef struct { int32_t cx, cy; } RChunk;                      // also a locked cell
 typedef struct { int store; uint8_t has; int64_t k, v; } RMem;
 typedef struct {
     H2 list, cells[2], hits, sent, mem, pulse;                // what the callbacks saw
-    Vec chunks[2], blocked[2], inputs, glow, mem_w[2], edits[2];   // [0]: pre/tick pass, [1]: tick/late pass
+    Vec chunks[2], inputs, glow, mem_w[2], locks[2], edits[2];   // chunks: power and tick pass; others: tick and late pass
+    Vec blocked[3];                                           // power, tick and late pass
     size_t n; int calls, late;
 } RSlot;
 enum { RP_WATCH, RP_REC, RP_PLAY };
@@ -111,7 +112,12 @@ static void rp_note_blocked(int pass, int32_t x, int32_t y, int yes) {
 
 static int rp_impure, rp_calls;
 static void rp_blocked_read(int32_t x, int32_t y, int yes) {   // arrows.blocked in a callback
-    if (rp_late) rp_note_blocked(1, x, y, yes); else rp_impure = 1;   // the tick pass is changing glows meanwhile
+    for (int i = 0; i < 4; i++) rp_track(cur_map, (x + (i & 1 ? 2 : -2)) >> 4, (y + (i & 2 ? 2 : -2)) >> 4);
+    rp_note_blocked(1 + rp_late, x, y, yes);
+}
+static void rp_note_lock(int32_t x, int32_t y) {
+    RChunk *c = VADD(rp.slot[rp.at].locks[rp_late], RChunk);
+    if (c) *c = (RChunk){ x, y };
 }
 static void rp_note_glow(int32_t x, int32_t y, int v) {
     RGlow *g = VADD(rp.slot[rp.at].glow, RGlow);
@@ -178,7 +184,9 @@ HIDDEN int am_mem_set(int store, int64_t k, int has, int64_t v, int64_t *old) {
     }
     return had;
 }
-static void rp_mem_apply(const RSlot *s, int late) {
+static void rp_mem_apply(const RSlot *s, int late) {          // memory and lock requests
+    const RChunk *k = s->locks[late].p;
+    for (size_t i = 0; i < s->locks[late].n; i++) am_lock(k[i].cx, k[i].cy);
     const RMem *w = VAT(s->mem_w[late], RMem); int64_t old;
     for (size_t i = 0; i < s->mem_w[late].n; i++) am_mem_set(w[i].store, w[i].k, w[i].has, w[i].v, &old);
 }
@@ -204,11 +212,14 @@ static H2 rp_list(MapSt *m, uint32_t tk) {                    // arrows, their o
     }
     const int32_t *mp = (const int32_t *)((uint8_t *)m->map + MAP_BOUNDED);   // bounded, size
     H2 h = h2_of(a, (uint64_t)(uint32_t)mp[0] << 32 | (uint32_t)mp[1], rules_gen), g = h2_of(b, m->n, 0);
-    return (H2){ h.a, g.b };
+    H2 r = { h.a, g.b };
+    h2_add(&r, m->lk_sum);
+    return r;
 }
 static void rp_slot_clear(RSlot *s) {
     s->list = s->cells[0] = s->cells[1] = s->hits = s->sent = s->mem = s->pulse = (H2){0};
-    for (int i = 0; i < 2; i++) s->chunks[i].n = s->blocked[i].n = s->mem_w[i].n = s->edits[i].n = 0;
+    for (int i = 0; i < 2; i++) s->chunks[i].n = s->locks[i].n = s->mem_w[i].n = s->edits[i].n = 0;
+    s->blocked[0].n = s->blocked[1].n = s->blocked[2].n = 0;
     s->inputs.n = s->glow.n = s->n = 0; s->calls = s->late = 0;
 }
 // Before the power pass. 1: every arrow's power was filled in from the recording.
@@ -258,13 +269,13 @@ static int rp_post(MapSt *m) {
         return 0;
     }
     if (!rp.pre_ok) return 0;
-    if (!h2_eq(hits, s->hits) || !h2_eq(sent, s->sent) || !h2_eq(mem_sum, s->mem) || !h2_eq(pulse, s->pulse) || !rp_cells_same(m->map, s, 1)) { rp_stop(); return 0; }
+    if (!h2_eq(hits, s->hits) || !h2_eq(sent, s->sent) || !h2_eq(mem_sum, s->mem) || !h2_eq(pulse, s->pulse) || !rp_cells_same(m->map, s, 1) || !rp_blocked_same(m->map, s, 1)) { rp_stop(); return 0; }
     const RGlow *g = s->glow.p;
     for (size_t i = 0; i < s->glow.n; i++) g_set_sig(m->map, g[i].x, g[i].y, g[i].v);
     rp_mem_apply(s, 0);
     rp_queue(s, 0); apply_edits(m->map, m->tick);
     if (s->late) {
-        if (!rp_blocked_same(m->map, s, 1)) { rp_stop(); return 1; }
+        if (!rp_blocked_same(m->map, s, 2)) { rp_stop(); return 1; }
         memo_reset();
         rp_mem_apply(s, 1);
         rp_queue(s, 1); apply_edits(m->map, m->tick);
@@ -328,8 +339,8 @@ static void rp_tick_done(MapSt *m) {
     // slots are kept for the next loop; the ones not needed now give their memory back
     if (rp_bytes > RP_MAXBYTES / 2) {
         for (size_t i = 0; i < rp_slot_cap; i++) {
-            RSlot *s = &rp.slot[i]; Vec *v[] = { &s->chunks[0], &s->chunks[1], &s->blocked[0], &s->blocked[1], &s->inputs, &s->glow, &s->mem_w[0], &s->mem_w[1], &s->edits[0], &s->edits[1] };
-            for (int k = 0; k < 10; k++) { free(v[k]->p); *v[k] = (Vec){0}; }
+            RSlot *s = &rp.slot[i]; Vec *v[] = { &s->locks[0], &s->locks[1], &s->blocked[2], &s->chunks[0], &s->chunks[1], &s->blocked[0], &s->blocked[1], &s->inputs, &s->glow, &s->mem_w[0], &s->mem_w[1], &s->edits[0], &s->edits[1] };
+            for (int k = 0; k < 13; k++) { free(v[k]->p); *v[k] = (Vec){0}; }
         }
         rp_bytes = 0;
     }

@@ -20,7 +20,9 @@ static void put(int x, int y, int type, int rot) {   // type may be a logical ID
 }
 static void step(void) {
     struct { size_t cap; void *ptr; size_t len; } stats = { 0, (void *)4, 0 };
-    ((fn6)(base + FN[F_UT0].va))(M, &stats, 0, 0, 0, 0);
+    static int ut = -1;                         // AM_UT=1, 2: the game's other two copies of update_tick
+    if (ut < 0) ut = getenv("AM_UT") ? atoi(getenv("AM_UT")) % 3 : 0;
+    ((fn6)(base + FN[F_UT0 + ut].va))(M, &stats, 0, 0, 0, 0);
 }
 static void show(int t, const int (*c)[2], int n) {
     printf("t%-3d", t);

@@ -113,6 +113,7 @@ local ID = arrows.define {
   while the arrow is blocked. Inputs that are off can't be seen.
 - `a.hit`: true if a projectile hit it this tick (it is then also `powered`). The game itself
   ignores projectiles that land on the green arrows and on mod types; arrowmods powers them.
+- `a.locked` (Lua, 2.7): a mod has locked this cell for this tick (`arrows.lock`, see API.md).
 - `a.tick`: the tick number.
 - `a:front(d)` / `a:back(d)` (JS: `a.front(d)` / `a.back(d)`): the cell d steps ahead or behind
   (default 1). Lua returns `x, y`, JS returns `[x, y]`.

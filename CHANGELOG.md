@@ -10,7 +10,11 @@
   - Lua mods can take part with `replay = true` and `arrows.memory` (API.md). All other mods run as before.
   - `arrows.on_tick(fn, id)` only runs while an arrow of type `id` is on the map. The spreader mod uses
     it, so having it installed does not stop replay on maps without spreaders.
-  - Replace the `greenarrows` and `spreader` folders together with the DLL: the new ones need 2.7.
+  - Replace the `greenarrows`, `notgates` and `spreader` folders together with the DLL: the new ones
+    need 2.7.
+- `arrows.lock(x, y)`: a mod can freeze a cell. Its arrow keeps its signal and no mod can change it.
+- The extra mods are now a separate download, the mod pack: `notgates`, `spreader`, `copier`, `mover`
+  and the new `lock` (an arrow that freezes the one in front while powered).
 
 - Maps with mod arrows tick about 1.3 to 1.4x faster than 2.6 (measured on two real maps, one with
   2,925 mod arrows). Mods behave as before: the state after every tick is the same as in 2.6.

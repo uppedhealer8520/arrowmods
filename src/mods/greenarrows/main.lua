@@ -94,6 +94,10 @@ end
 arrows.define {
   type = T.DETECTOR, name = "Update detector", glow = false, toolbar = false, replay = true,
   late = function(a)
+    if a.locked then                       -- frozen: a lit one keeps sending, an unlit one sees nothing
+      if a.signal ~= 0 then send(a:front(1)) end
+      return
+    end
     local k = key(a.x, a.y)
     local firing = fire_get(k) ~= nil
     if firing then send(a:front(1)) end
@@ -135,6 +139,10 @@ arrows.define {
   when = "When an active sender points at it from 16 cells away at most, with no receiver in between.",
   desc = "Sends a signal forwards.",
   tick = function(a)
+    if a.locked then
+      if a.signal ~= 0 then send(a:front(1)) end
+      return
+    end
     local sending = lit_get(key(a.x, a.y)) ~= nil
     if sending then send(a:front(1)) end
     local want = sending and GLOW or 0

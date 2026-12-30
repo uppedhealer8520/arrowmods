@@ -30,7 +30,10 @@ end
 -- Phase 1, in each spreader's own tick: note the ones that are powered.
 local function note_source(a)
   if a.tick ~= sources_tick then sources, sources_tick = {}, a.tick end
-  if a.powered then sources[#sources + 1] = { a.x, a.y } end
+  -- a locked spreader (lock mod) stays as it is: lit ones keep feeding the net, unlit ones do not conduct
+  local on = a.powered
+  if a.locked then on = a.signal ~= 0 end
+  if on then sources[#sources + 1] = { a.x, a.y } end
 end
 
 -- Phase 2, once every spreader has had its tick: light the nets and send out.
@@ -51,7 +54,7 @@ local function spread(tick)
       for _, v in ipairs(DIRS) do
         local nx, ny = cx + v[1], cy + v[2]
         local nk = key(nx, ny)
-        if not dist[nk] and is_spreader(nx, ny) then
+        if not dist[nk] and is_spreader(nx, ny) and not arrows.locked(nx, ny) then
           dist[nk] = d + 1
           queue[#queue + 1] = { nx, ny }
         end

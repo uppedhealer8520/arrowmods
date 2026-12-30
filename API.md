@@ -103,6 +103,7 @@ During a callback (`tick`, `late`, `on_tick`, `on_late`):
 | `blocked(x, y)` | the cell is blocked by an active blocker (the game's own check) |
 | `will_receive(x, y)` | a signal reaches (x, y) next tick |
 | `in_bounds(x, y)`, `claimed(x, y)`, `tick()` | |
+| `lock(x, y)`, `locked(x, y)` | Lua only (2.7): lock a cell for the next tick; is it locked in this one |
 | `set(x, y, type, rot, flip, extra)`, `remove(x, y)` | bool |
 | `move(x1, y1, x2, y2)`, `swap(x1, y1, x2, y2)` | bool |
 | `rotate(x, y, rot)`, `flip(x, y, flip)` | bool |
@@ -139,9 +140,15 @@ and values are whole numbers, `nil` removes, `set` returns the value that was th
 `arrows.memory("next")` a value can only be read during the tick after the one that set it. Both are
 for callbacks only, and like Lua variables they are not saved with the map.
 
+`arrows.lock(x, y)` (2.7) locks a cell for the next tick, the same delay as a signal; call it every tick to
+hold it. While a cell is locked its arrow keeps its signal, a mod arrow keeps its power (`a.powered`,
+`a.inputs`), and every edit of the cell by a mod is refused (the call returns false), whichever mod runs
+first. Callbacks still run: a type that sets its own glow or sends by hand should check `a.locked` and
+carry on with what it was doing. Players can still edit the cell.
+
 Replay is off with an `arrowmods.noreplay` file next to the library or the env var `ARROWMODS_NOREPLAY`.
 
-The arrow `a` passed to `tick` / `late`: `x, y, type, rot, flip, extra, signal, powered, hit, inputs, tick`,
+The arrow `a` passed to `tick` / `late`: `x, y, type, rot, flip, extra, signal, powered, hit, inputs, tick`, `locked` (Lua, 2.7),
 `a:front(d)`, `a:back(d)`. JS uses camelCase (`willReceive`, `inBounds`, `onTick`, `onLate`).
 
 ## Send rules

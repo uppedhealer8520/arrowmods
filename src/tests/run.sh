@@ -20,6 +20,7 @@
 #   colours   colour names and numbers, what reaches the shader, white lamps, the lamp menu
 #   replay    looping green arrow machines with edits: loop replay on and off must give the same map
 #             after every tick, and replay must really have run
+#   lock      the lock mod (modpack/lock), arrows.lock
 #   sandbox   tests/sandbox: Lua / Python / JS mods try to escape (files, OS, raw memory, native
 #             code); every attempt must fail. A native plugin not in arrowmods-trust.txt must not load.
 set -u
@@ -78,7 +79,7 @@ rm -rf "$WORK/many2"; mkdir -p "$WORK/many2"; cp -r tests/many/. "$WORK/many2/"
 lin "$WORK/many2" AM_EXTRA=1 AM_MANY=1 AM_MANYSAVE=1 | clean | grep -v "load_preview out" | sed -n '/^== save and load/,$p' > "$WORK/many_save.txt"; check many_save "$WORK/many_save.txt"
 mkdir -p "$WORK/in/mods"; cp tests/inputs/* "$WORK/in/mods/"; cp -r tests/compat/only_one mods/greenarrows "$WORK/in/mods/"
 lin "$WORK/in" AM_EXTRA=1 AM_INPUTS=1 | clean > "$WORK/inputs.txt"; check inputs "$WORK/inputs.txt"
-mkdir -p "$WORK/ng/mods"; cp -r mods/notgates mods/spreader "$WORK/ng/mods/"
+mkdir -p "$WORK/ng/mods"; cp -r ../modpack/notgates ../modpack/spreader "$WORK/ng/mods/"
 lin "$WORK/ng" AM_EXTRA=1 AM_NOTGATES=1 | clean > "$WORK/notgates.txt"; check notgates "$WORK/notgates.txt"
 lin "$WORK/in" AM_EXTRA=1 AM_TOOLTIP=1 | clean > "$WORK/tooltip.txt"
 mkdir -p "$WORK/tipv"; cp -r "$WORK/in/mods" "$WORK/tipv/"; cp "$WORK/var/arrowmods.ids" "$WORK/tipv/"
@@ -88,14 +89,25 @@ mkdir -p "$WORK/col/mods"; cp tests/colours/* "$WORK/col/mods/"
 lin "$WORK/col" AM_EXTRA=1 AM_COLOURS=1 | clean > "$WORK/colours.txt"
 grep -E "^\[[abc]_" "$WORK/col/arrowmods.log" >> "$WORK/colours.txt"; check colours "$WORK/colours.txt"
 replay_ok() {   # replay_ok <name> <on> <off>
-    if diff -q <(grep '^t' "$2") <(grep '^t' "$3") >/dev/null && [ "$(grep -c '^t' "$2")" = 1500 ] &&
+    if diff -q <(grep '^t' "$2") <(grep '^t' "$3") >/dev/null && [ "$(grep -c '^t[0-9]' "$2")" = "${4:-1500}" ] &&
        [ "$(sed -n 's/^replayed //p' "$2")" -gt 500 ] && [ "$(sed -n 's/^replayed //p' "$3")" = 0 ]; then echo "ok    $1"
     else echo "FAIL  $1"; diff "$2" "$3" | head -4; fail=1; fi
 }
-mkdir -p "$WORK/rp"; cp -r "$WORK/green/mods" "$WORK/rp/"; cp -r mods/notgates mods/spreader "$WORK/rp/mods/"   # loaded, not on the map: must not stop replay
+mkdir -p "$WORK/rp"; cp -r "$WORK/green/mods" "$WORK/rp/"; cp -r ../modpack/* "$WORK/rp/mods/"   # spreader is loaded but not on the map: must not stop replay
 lin "$WORK/rp" AM_EXTRA=1 AM_REPLAY=1 | tr -d '\r' > "$WORK/rp_on.txt"
 lin "$WORK/rp" AM_EXTRA=1 AM_REPLAY=1 ARROWMODS_NOREPLAY=1 > "$WORK/rp_off.txt"
 replay_ok replay "$WORK/rp_on.txt" "$WORK/rp_off.txt"
+# hard: restarts, steps back, saves and a second map, on each of the game's three copies of update_tick
+for ut in 0 1 2; do
+    for r in on off; do
+        mkdir -p "$WORK/rph$ut$r"; cp -r "$WORK/rp/mods" "$WORK/rph$ut$r/"
+        [ $r = off ] && nr=ARROWMODS_NOREPLAY=1 || nr=AM_X=1
+        lin "$WORK/rph$ut$r" AM_EXTRA=1 AM_REPLAY=2 AM_UT=$ut $nr > "$WORK/rph$ut$r.txt" &
+    done; wait
+    replay_ok "replay hard, tick $ut" "$WORK/rph${ut}on.txt" "$WORK/rph${ut}off.txt" 4000
+done
+# lock: the lock mod with every game type and with movers, other locks and an empty cell
+lin "$WORK/rp" AM_EXTRA=1 AM_LOCK=1 | clean > "$WORK/lock.txt"; check lock "$WORK/lock.txt"
 # sandbox: escapes logged by the test mods, plus the untrusted native plugin (same e_native)
 mkdir -p "$WORK/sb/mods"; cp -r tests/sandbox/. "$WORK/sb/mods/"; cp -r tests/mods/e_native "$WORK/sb/mods/"
 rm -f "$WORK/sb/mods/e_native/plugin.dll" "$WORK/sb/mods/e_native/plugin.cpp"
@@ -126,9 +138,10 @@ if [ $win = 1 ]; then
     grep -q "patched 1" "$WORK/w_colours.txt" && grep -q "clamp: 0.0,15.0" "$WORK/w_colours.txt" && grep -q "lamp menu: built 1, 9 buttons added" "$WORK/w_colours.txt" && grep -q "wall menu: built 1, 0 buttons added" "$WORK/w_colours.txt" && diff -q <(grep "^lamps" "$WORK/colours.txt") <(grep "^lamps" "$WORK/w_colours.txt") >/dev/null && echo "ok    win colours" || { echo "FAIL  win colours"; fail=1; }
     [ -n "${KEEP_WGSL:-}" ] && cp "$WORK/win"/colour_*.wgsl "$KEEP_WGSL/win/"
     winrun "$SRC/tests/many/mods" "$WORK/w_many.txt" AM_EXTRA=1 AM_MANY=1 AM_IDS_SEED=1
+    winrun "$WORK/rp/mods" "$WORK/w_lock.txt" AM_EXTRA=1 AM_LOCK=1
     winrun "$WORK/rp/mods" "$WORK/w_rp.txt" AM_EXTRA=1 AM_REPLAY=1
     replay_ok "win replay (== Linux, replay off)" "$WORK/w_rp.txt" "$WORK/rp_off.txt"
-    for s in main extra api2 inputs many; do
+    for s in main extra api2 inputs many lock; do
         if diff -q "$WORK/$s.txt" "$WORK/w_$s.txt" >/dev/null; then echo "ok    win $s (== Linux)"
         else echo "FAIL  win $s"; diff "$WORK/$s.txt" "$WORK/w_$s.txt" | head -10; fail=1; fi
     done
