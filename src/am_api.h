@@ -78,6 +78,7 @@ AM_HIDDEN int am_rules_set(int type, int colour, const int (*targets)[2], int n,
 AM_HIDDEN int am_rules_clear(int type, char *err, size_t errn);
 AM_HIDDEN int am_sprite(int type, const char *png_path, char *err, size_t errn);
 AM_HIDDEN int am_on_tick(AmCb cb);
+AM_HIDDEN int am_on_tick_for(AmCb cb, int type);           // 2.7: only called while an arrow of this mod type is on the map
 AM_HIDDEN int am_on_late(AmCb cb);
 AM_HIDDEN int am_type_lookup(const char *mod_colon_key);   // 0 if not defined
 AM_HIDDEN void am_log(const char *fmt, ...);

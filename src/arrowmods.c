@@ -1144,6 +1144,8 @@ static void call_global(const AmCb *c, uint32_t tick) {
 // Global callbacks: arrows.on_tick (phase 3) and arrows.on_late (phase 5)
 #define MAX_GCB 64
 static AmCb gcb[MAX_GCB], lcb[MAX_GCB]; static int ngcb, nlcb;
+static int gcb_type[MAX_GCB], ngcb_any;                   // on_tick hooks tied to a mod type (0 = none, counted in ngcb_any)
+static uint32_t type_seen[AM_MAXTYPES], seen_stamp;       // last post_tick a type's arrow was reached in
 static int any_late_type;           // some defined type has a late callback (set after loading)
 #include "am_replay.h"
 
@@ -1207,6 +1209,7 @@ static void post_tick(void *map) {
     if (replayed) goto late;
     cur_map = map;
     claims_reset();
+    seen_stamp++;
     uint64_t pd0 = debug >= 3 ? now_ns() : 0;
     for (size_t i = 0; i < ng; i++) {
         Pos p = m->g[i];
@@ -1215,6 +1218,7 @@ static void post_tick(void *map) {
         uint8_t *r = rec_at(map, p.x, p.y);
         if (!r || r[R_TYPE] != s->type || s->ptick != m->tick) continue;
         int L = rec_logical(r);
+        type_seen[L] = seen_stamp;
         const TypeDef *d = &tdef[L];
         {
             if (d->kind != K_SCRIPT) continue;
@@ -1237,7 +1241,11 @@ static void post_tick(void *map) {
         }
     }
     if (debug >= 3) prof_dispatch += now_ns() - pd0;
-    for (int i = 0; i < ngcb; i++) { call_global(&gcb[i], m->tick); memo_reset(); }
+    for (int i = 0; i < ngcb; i++) {
+        if (gcb_type[i] && type_seen[gcb_type[i]] != seen_stamp) continue;   // no arrow of its type on this map
+        rp_impure = 1;
+        call_global(&gcb[i], m->tick); memo_reset();
+    }
     cur_map = NULL;
 
     // 2. apply the mods' edits
@@ -2231,8 +2239,10 @@ HIDDEN int am_sprite(int type, const char *path, char *err, size_t errn) {
     return 1;
 }
 
-HIDDEN int am_on_tick(AmCb cb) {
-    if (!loading || ngcb >= MAX_GCB) return 0;
+HIDDEN int am_on_tick(AmCb cb) { return am_on_tick_for(cb, 0); }
+HIDDEN int am_on_tick_for(AmCb cb, int type) {
+    if (!loading || ngcb >= MAX_GCB || (type && (type < AM_FIRST_MOD || type >= AM_MAXTYPES))) return 0;
+    gcb_type[ngcb] = type; ngcb_any += !type;
     gcb[ngcb++] = cb;
     return 1;
 }

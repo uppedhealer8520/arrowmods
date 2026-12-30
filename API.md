@@ -91,6 +91,7 @@ Load time (top level of the mod only):
 | `sprite(id, "file.png")` | sprite, for any type 1..5163 |
 | `toolbar{ ids... }` | add a toolbar row |
 | `on_tick(fn)`, `on_late(fn)` | global callbacks for phases 3 and 5 |
+| `on_tick(fn, id)` | Lua only (2.7): the same, but only on ticks where the map has an arrow of mod type `id` |
 | `memory()`, `memory("next")` | Lua only (2.7): a store `{ get, set }` for `replay` types, see below |
 | `type("mod:key")` | ID of another mod's type |
 
@@ -131,7 +132,7 @@ of a tick instead of calling them, after checking on every tick that all they re
 it was recorded. Results do not change; without the flag nothing is ever replayed. A type with `replay`
 must not keep state in Lua variables or use random numbers. Reading `a.tick` / `arrows.tick()`, logging
 and errors are allowed, but that tick is then not replayed. One callback of a type without the flag, or
-any loaded mod's `on_tick` / `on_late`, stops replay for the whole map.
+any loaded mod's `on_tick` / `on_late` (except `on_tick(fn, id)` while no `id` is on the map), stops replay for the whole map.
 
 `arrows.memory()` (at load time) returns a store with `store.get(key)` and `store.set(key, value)`: keys
 and values are whole numbers, `nil` removes, `set` returns the value that was there. With

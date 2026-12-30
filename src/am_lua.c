@@ -119,9 +119,11 @@ static int l_colour(lua_State *s) {
 }
 static int l_on_tick(lua_State *s) {
     luaL_checktype(s, 1, LUA_TFUNCTION);
+    int type = optint(s, 2, 0);                         // 2.7: only while an arrow of this type is on the map
+    if (type && (type < AM_FIRST_MOD || type >= AM_MAXTYPES)) return luaL_error(s, "arrows.on_tick: type must be a mod type (%d and up)", AM_FIRST_MOD);
     lua_pushvalue(s, 1);
     int ref = luaL_ref(s, LUA_REGISTRYINDEX);
-    if (!am_on_tick((AmCb){ AM_LUA, ref, NULL, NULL })) return luaL_error(s, "arrows.on_tick: only while the mod loads (max 64)");
+    if (!am_on_tick_for((AmCb){ AM_LUA, ref, NULL, NULL }, type)) return luaL_error(s, "arrows.on_tick: only while the mod loads (max 64)");
     return 0;
 }
 static int l_on_late(lua_State *s) {

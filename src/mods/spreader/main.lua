@@ -90,6 +90,6 @@ SPREADER = arrows.define {
   late = show,
 }
 
-arrows.on_tick(spread)
+arrows.on_tick(spread, SPREADER)   -- nothing to do on a map without spreaders
 
 arrows.log("spreader ready")

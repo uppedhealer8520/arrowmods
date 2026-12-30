@@ -11,7 +11,7 @@
 // 128-bit checksum. Anything else (an edit, a click, another signal) runs the callbacks as usual.
 //
 // Only types defined with replay = true take part: one callback of any other type, any
-// on_tick/on_late hook, a.tick, arrows.tick or arrows.log, and the tick is never recorded.
+// on_tick/on_late hook (unless tied to a type that is not on the map), a.tick, arrows.tick or arrows.log, and the tick is never recorded.
 #include <emmintrin.h>
 
 typedef struct { void *p; size_t n, cap; } Vec;
@@ -214,7 +214,7 @@ static void rp_slot_clear(RSlot *s) {
 // Before the power pass. 1: every arrow's power was filled in from the recording.
 static int rp_pre(MapSt *m, uint32_t tk) {
     rp.pre_ok = 0;
-    if (rp.off || ngcb || nlcb || !m->n) return 0;
+    if (rp.off || ngcb_any || nlcb || !m->n) return 0;
     if (rp.owner != m->id) { rp_stop(); rp.owner = m->id; rp.need = 16; }
     if (rp.mode == RP_WATCH) return 0;
     RSlot *s = &rp.slot[rp.at];

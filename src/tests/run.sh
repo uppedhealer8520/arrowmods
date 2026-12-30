@@ -92,7 +92,7 @@ replay_ok() {   # replay_ok <name> <on> <off>
        [ "$(sed -n 's/^replayed //p' "$2")" -gt 500 ] && [ "$(sed -n 's/^replayed //p' "$3")" = 0 ]; then echo "ok    $1"
     else echo "FAIL  $1"; diff "$2" "$3" | head -4; fail=1; fi
 }
-mkdir -p "$WORK/rp"; cp -r "$WORK/green/mods" "$WORK/rp/"
+mkdir -p "$WORK/rp"; cp -r "$WORK/green/mods" "$WORK/rp/"; cp -r mods/notgates mods/spreader "$WORK/rp/mods/"   # loaded, not on the map: must not stop replay
 lin "$WORK/rp" AM_EXTRA=1 AM_REPLAY=1 | tr -d '\r' > "$WORK/rp_on.txt"
 lin "$WORK/rp" AM_EXTRA=1 AM_REPLAY=1 ARROWMODS_NOREPLAY=1 > "$WORK/rp_off.txt"
 replay_ok replay "$WORK/rp_on.txt" "$WORK/rp_off.txt"
@@ -126,7 +126,7 @@ if [ $win = 1 ]; then
     grep -q "patched 1" "$WORK/w_colours.txt" && grep -q "clamp: 0.0,15.0" "$WORK/w_colours.txt" && grep -q "lamp menu: built 1, 9 buttons added" "$WORK/w_colours.txt" && grep -q "wall menu: built 1, 0 buttons added" "$WORK/w_colours.txt" && diff -q <(grep "^lamps" "$WORK/colours.txt") <(grep "^lamps" "$WORK/w_colours.txt") >/dev/null && echo "ok    win colours" || { echo "FAIL  win colours"; fail=1; }
     [ -n "${KEEP_WGSL:-}" ] && cp "$WORK/win"/colour_*.wgsl "$KEEP_WGSL/win/"
     winrun "$SRC/tests/many/mods" "$WORK/w_many.txt" AM_EXTRA=1 AM_MANY=1 AM_IDS_SEED=1
-    winrun "$WORK/green/mods" "$WORK/w_rp.txt" AM_EXTRA=1 AM_REPLAY=1
+    winrun "$WORK/rp/mods" "$WORK/w_rp.txt" AM_EXTRA=1 AM_REPLAY=1
     replay_ok "win replay (== Linux, replay off)" "$WORK/w_rp.txt" "$WORK/rp_off.txt"
     for s in main extra api2 inputs many; do
         if diff -q "$WORK/$s.txt" "$WORK/w_$s.txt" >/dev/null; then echo "ok    win $s (== Linux)"
