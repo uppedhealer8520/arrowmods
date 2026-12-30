@@ -97,6 +97,10 @@ mkdir -p "$WORK/rp"; cp -r "$WORK/green/mods" "$WORK/rp/"; cp -r ../modpack/* "$
 lin "$WORK/rp" AM_EXTRA=1 AM_REPLAY=1 | tr -d '\r' > "$WORK/rp_on.txt"
 lin "$WORK/rp" AM_EXTRA=1 AM_REPLAY=1 ARROWMODS_NOREPLAY=1 > "$WORK/rp_off.txt"
 replay_ok replay "$WORK/rp_on.txt" "$WORK/rp_off.txt"
+# the same with locks put down, powered and released at random
+lin "$WORK/rp" AM_EXTRA=1 AM_REPLAY=1 AM_EDIT_LOCKS=1 > "$WORK/rpl_on.txt"
+lin "$WORK/rp" AM_EXTRA=1 AM_REPLAY=1 AM_EDIT_LOCKS=1 ARROWMODS_NOREPLAY=1 > "$WORK/rpl_off.txt"
+replay_ok "replay with random locks" "$WORK/rpl_on.txt" "$WORK/rpl_off.txt"
 # hard: restarts, steps back, saves and a second map, on each of the game's three copies of update_tick
 for ut in 0 1 2; do
     for r in on off; do

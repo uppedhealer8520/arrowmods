@@ -17,6 +17,7 @@ game. They show up on the toolbar's mod pages. To remove one, delete its folder.
 Lock, in detail:
 
 - The lock starts one tick after the Lock arrow lights and ends one tick after it goes out, like a signal.
+- A Lock beats a Blocker: a locked arrow keeps its signal even while blocked. Block the Lock itself to release it.
 - You can still edit a locked arrow yourself.
 - An arrow that sends into its own Lock keeps it powered, so it stays locked.
 - Two Locks facing each other: a frozen Lock keeps the power it had.

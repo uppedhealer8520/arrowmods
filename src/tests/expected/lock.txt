@@ -295,3 +295,44 @@ t3   | (0,460) t45 r1 s0 e0   | (1,460) t45 r3 s0 e0   | (0,466) t45 r1 s0 e0   
 t4   | (0,460) t45 r1 s0 e0   | (1,460) t45 r3 s0 e0   | (0,466) t45 r1 s0 e0   | (1,466) --            
 t5   | (0,460) t45 r1 s0 e0   | (1,460) t45 r3 s0 e0   | (0,466) t45 r1 s0 e0   | (1,466) --            
 t6   | (0,460) t45 r1 s0 e0   | (1,460) t45 r3 s0 e0   | (0,466) t45 r1 s0 e0   | (1,466) --            
+== lit, locked, then blocked: stays lit until the lock ends
+  X: 1/0-- 1/1L- 1/1L- 1/1L- 1/1LB 1/1LB 1/1LB 1/1LB 1/1-- 0/1-- 0/0-- 0/0--
+== blocked, then locked: stays off though fed, also when only the blocker ends
+  X: 0/0-B 0/0-B 0/0-B 0/0LB 0/0LB 0/0LB 0/0L- 0/0L- 0/0L- 0/0-- 0/0-- 0/0--
+== lit and locked, released while still blocked: goes off
+  X: 1/0-- 1/1L- 1/1L- 1/1LB 1/1LB 1/1-B 0/1-B 0/0-B 0/0-B 0/0-B 0/0-B 0/0--
+== a blocker on the Lock itself (ticks 4-8) releases what it locked
+t0   | (0,504) t1  r1 s1 e0   | (1,504) t1  r1 s0 e0   | (0,505) t45 r0 s0 e0   | (1,505) t3  r3 s0 e0  
+t1   | (0,504) t1  r1 s1 e0   | (1,504) t1  r1 s1 e0   | (0,505) t45 r0 s5 e0   | (1,505) t3  r3 s0 e0  
+t2   | (0,504) t1  r1 s1 e0   | (1,504) t1  r1 s1 e0   | (0,505) t45 r0 s5 e0   | (1,505) t3  r3 s0 e0  
+t3   | (0,504) t1  r1 s1 e0   | (1,504) t1  r1 s1 e0   | (0,505) t45 r0 s5 e0   | (1,505) t3  r3 s0 e0  
+t4   | (0,504) t1  r1 s1 e0   | (1,504) t1  r1 s1 e0   | (0,505) t45 r0 s5 e0   | (1,505) t3  r3 s1 e0  
+t5   | (0,504) t1  r1 s1 e0   | (1,504) t1  r1 s1 e0   | (0,505) t45 r0 s5 e0   | (1,505) t3  r3 s1 e0  
+t6   | (0,504) t1  r1 s1 e0   | (1,504) t1  r1 s1 e0   | (0,505) t45 r0 s0 e0   | (1,505) t3  r3 s1 e0  
+t7   | (0,504) t1  r1 s0 e0   | (1,504) t1  r1 s1 e0   | (0,505) t45 r0 s0 e0   | (1,505) t3  r3 s1 e0  
+t8   | (0,504) t1  r1 s0 e0   | (1,504) t1  r1 s0 e0   | (0,505) t45 r0 s0 e0   | (1,505) t3  r3 s1 e0  
+t9   | (0,504) t1  r1 s0 e0   | (1,504) t1  r1 s0 e0   | (0,505) t45 r0 s0 e0   | (1,505) t3  r3 s0 e0  
+t10  | (0,504) t1  r1 s0 e0   | (1,504) t1  r1 s0 e0   | (0,505) t45 r0 s0 e0   | (1,505) t3  r3 s0 e0  
+t11  | (0,504) t1  r1 s0 e0   | (1,504) t1  r1 s0 e0   | (0,505) t45 r0 s0 e0   | (1,505) t3  r3 s0 e0  
+== a Blocker locked while lit (lock powered 1-5), the arrow it faces is always fed
+t0   | (0,512) t1  r1 s1 e0   | (0,511) t3  r2 s1 e0   | (-1,511) t45 r1 s0 e0  
+t1   | (0,512) t1  r1 s0 e0   | (0,511) t3  r2 s1 e0   | (-1,511) t45 r1 s5 e0  
+t2   | (0,512) t1  r1 s0 e0   | (0,511) t3  r2 s1 e0   | (-1,511) t45 r1 s5 e0  
+t3   | (0,512) t1  r1 s0 e0   | (0,511) t3  r2 s1 e0   | (-1,511) t45 r1 s5 e0  
+t4   | (0,512) t1  r1 s0 e0   | (0,511) t3  r2 s1 e0   | (-1,511) t45 r1 s5 e0  
+t5   | (0,512) t1  r1 s0 e0   | (0,511) t3  r2 s1 e0   | (-1,511) t45 r1 s5 e0  
+t6   | (0,512) t1  r1 s0 e0   | (0,511) t3  r2 s1 e0   | (-1,511) t45 r1 s0 e0  
+t7   | (0,512) t1  r1 s0 e0   | (0,511) t3  r2 s0 e0   | (-1,511) t45 r1 s0 e0  
+t8   | (0,512) t1  r1 s1 e0   | (0,511) t3  r2 s0 e0   | (-1,511) t45 r1 s0 e0  
+t9   | (0,512) t1  r1 s1 e0   | (0,511) t3  r2 s0 e0   | (-1,511) t45 r1 s0 e0  
+== a Blocker locked while unlit (lock powered 1-5), the arrow it faces is always fed
+t0   | (0,520) t1  r1 s1 e0   | (0,519) t3  r2 s0 e0   | (-1,519) t45 r1 s0 e0  
+t1   | (0,520) t1  r1 s1 e0   | (0,519) t3  r2 s0 e0   | (-1,519) t45 r1 s5 e0  
+t2   | (0,520) t1  r1 s1 e0   | (0,519) t3  r2 s0 e0   | (-1,519) t45 r1 s5 e0  
+t3   | (0,520) t1  r1 s1 e0   | (0,519) t3  r2 s0 e0   | (-1,519) t45 r1 s5 e0  
+t4   | (0,520) t1  r1 s1 e0   | (0,519) t3  r2 s0 e0   | (-1,519) t45 r1 s5 e0  
+t5   | (0,520) t1  r1 s1 e0   | (0,519) t3  r2 s0 e0   | (-1,519) t45 r1 s5 e0  
+t6   | (0,520) t1  r1 s1 e0   | (0,519) t3  r2 s0 e0   | (-1,519) t45 r1 s0 e0  
+t7   | (0,520) t1  r1 s1 e0   | (0,519) t3  r2 s0 e0   | (-1,519) t45 r1 s0 e0  
+t8   | (0,520) t1  r1 s1 e0   | (0,519) t3  r2 s0 e0   | (-1,519) t45 r1 s0 e0  
+t9   | (0,520) t1  r1 s1 e0   | (0,519) t3  r2 s0 e0   | (-1,519) t45 r1 s0 e0  

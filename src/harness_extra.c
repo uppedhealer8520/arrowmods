@@ -647,7 +647,23 @@ static void prof_run(int on) { (void)on; }
 // mirror or relabel an arrow, click one, or put one back. Loop replay must notice each of them.
 static uint32_t me_seed = 12345;
 static uint32_t me_rand(uint32_t n) { me_seed = me_seed * 1664525u + 1013904223u; return (me_seed >> 12) % n; }
+// AM_EDIT_LOCKS=1: every other edit is about locks instead. It puts a lock behind a random arrow with a
+// source (type 2) feeding it, or takes such a source away or puts it back, so locks last many ticks.
+static void lock_edit(void) {
+    static int32_t src[256][3]; static uint32_t n;   // x, y, rotation of the sources
+    static const int D[4][2] = { {0,-1},{1,0},{0,1},{-1,0} };
+    int id = am_type_lookup("lock:lock");
+    if (n && (n == 256 || me_rand(2))) {
+        int32_t *q = src[me_rand(n)]; uint8_t *r = rec_at(M, q[0], q[1]);
+        if (r && r[R_TYPE] == 2) g_remove(M, q[0], q[1], 0); else if (!r || !r[R_TYPE]) put(q[0], q[1], 2, q[2]);
+        return;
+    }
+    int32_t *c = map_cells[me_rand((uint32_t)map_ncells)], d = (int32_t)me_rand(4), x = c[0] - D[d][0], y = c[1] - D[d][1];
+    put(x, y, id, d); put(x - D[d][0], y - D[d][1], 2, d);
+    src[n][0] = x - D[d][0]; src[n][1] = y - D[d][1]; src[n++][2] = d;
+}
 static void map_edit(void) {
+    if (getenv("AM_EDIT_LOCKS") && me_rand(2)) { lock_edit(); return; }
     int32_t *q = map_cells[me_rand((uint32_t)map_ncells)], x = q[0] + (int32_t)me_rand(3) - 1, y = q[1] + (int32_t)me_rand(3) - 1;
     uint8_t *r = rec_at(M, x, y); int there = r && r[R_TYPE];
     static const uint8_t T[] = { 1, 2, 5, 8, 32, 36, 37, 38, 39, 40, 41 };
@@ -681,6 +697,20 @@ static void trace_cell(const char *what, int x, int y, int n, int lx, int ly, in
         if (t >= from && t <= to) g_add_in(M, lx, ly, 0);
         if (t >= pf && t <= pt) g_add_in(M, px, py, 0);
         step(); printf(" %d/%d", sig_at(x, y), sig_at(x + 1, y));
+    }
+    printf("\n");
+}
+// a lock (from below) and a blocker (from above) on the same cell: X at (0,y) sends right into a plain
+// arrow. Each input is powered in its from..to ticks; printed as X/plain arrow, lock, blocker
+static void lock_vs_blocker(int y, const char *what, int k0, int k1, int b0, int b1, int x0, int x1) {
+    put(0, y, T_NORMAL, 1); put(1, y, T_NORMAL, 1); put(0, y + 1, lk_id, 0); put(0, y - 1, 3, 2);
+    for (int i = 0; i < 3; i++) step();
+    printf("== %s\n  X:", what);
+    for (int t = 0; t < 12; t++) {
+        if (t >= k0 && t <= k1) g_add_in(M, 0, y + 1, 0);
+        if (t >= b0 && t <= b1) g_add_in(M, 0, y - 1, 0);
+        if (t >= x0 && t <= x1) g_add_in(M, 0, y, 0);
+        step(); printf(" %d/%d%s%s", sig_at(0, y), sig_at(1, y), sig_at(0, y + 1) ? "L" : "-", sig_at(0, y - 1) ? "B" : "-");
     }
     printf("\n");
 }
@@ -735,6 +765,21 @@ static void locktest(void) {
     for (int i = 0; i < 3; i++) step();
     { const int c[][2] = { {0,460},{1,460},{0,466},{1,466} }; printf("== locks facing each other; lock on an empty cell\n");
       for (int t = 0; t < 7; t++) { if (t == 1 || t == 2) { g_add_in(M, 0, 460, 0); g_add_in(M, 0, 466, 0); } if (t == 3) g_add_in(M, 1, 460, 0); step(); show(t, c, 4); } }
+    lock_vs_blocker(480, "lit, locked, then blocked: stays lit until the lock ends", 1, 7, 4, 7, 0, 1);
+    lock_vs_blocker(488, "blocked, then locked: stays off though fed, also when only the blocker ends", 3, 8, 0, 5, 1, 9);
+    lock_vs_blocker(496, "lit and locked, released while still blocked: goes off", 1, 4, 3, 10, 0, 10);
+    // the blocker faces the Lock itself: the Lock goes out and X is released
+    put(0, 504, T_NORMAL, 1); put(1, 504, T_NORMAL, 1); put(0, 505, lk_id, 0); put(1, 505, 3, 3);
+    // a locked Blocker: lit, it goes on blocking without power; unlit, power does not make it block
+    for (int i = 0; i < 2; i++) { int y = 512 + i * 8; put(0, y, T_NORMAL, 1); put(0, y - 1, 3, 2); put(-1, y - 1, lk_id, 1); }
+    for (int i = 0; i < 3; i++) step();
+    { const int c[][2] = { {0,504},{1,504},{0,505},{1,505} }; printf("== a blocker on the Lock itself (ticks 4-8) releases what it locked\n");
+      for (int t = 0; t < 12; t++) { if (t < 2) g_add_in(M, 0, 504, 0); if (t >= 1 && t <= 9) g_add_in(M, 0, 505, 0); if (t >= 4 && t <= 8) g_add_in(M, 1, 505, 0); step(); show(t, c, 4); } }
+    for (int i = 0; i < 2; i++) {
+        int y = 512 + i * 8; const int c[][2] = { {0,y},{0,y-1},{-1,y-1} };
+        printf("== a Blocker locked while %s (lock powered 1-5), the arrow it faces is always fed\n", i ? "unlit" : "lit");
+        for (int t = 0; t < 10; t++) { g_add_in(M, 0, y, 0); if (t >= 1 && t <= 5) g_add_in(M, -1, y - 1, 0); if (i ? t >= 3 && t <= 4 : t <= 1) g_add_in(M, 0, y - 1, 0); step(); show(t, c, 3); }
+    }
 }
 // AM_REPLAY=1: twelve small machines that loop (a signal going round four arrows, watched by detectors
 // that drive a rotator, a swap and a sender -> receiver -> mirror), traced for 1500 ticks with edits.
