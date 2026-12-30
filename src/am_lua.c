@@ -372,6 +372,7 @@ AM_HIDDEN void am_lua_load(const char *path, const char *dir, const char *name) 
     lua_newtable(L);
     lua_pushglobaltable(L); lua_setfield(L, -2, "__index");
     lua_setmetatable(L, -2);
+    lua_getglobal(L, "arrows"); lua_setfield(L, -2, "arrows");   // found without going through __index
     lua_setupvalue(L, -2, 1);
     if (lua_pcall(L, 0, 0, h) != LUA_OK) am_log("  error: %s", lua_tostring(L, -1));
     lua_settop(L, h - 1);

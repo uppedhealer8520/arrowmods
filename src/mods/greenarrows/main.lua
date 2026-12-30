@@ -8,9 +8,14 @@
 
 local GLOW = arrows.GLOW
 local T = arrows.types
+-- Locals, because these run for every arrow on every tick.
+local get, move, swap, rotate, flip = arrows.get, arrows.move, arrows.swap, arrows.rotate, arrows.flip
+local send, signal, front, blocked = arrows.send, arrows.signal, arrows.front, arrows.blocked
 
 -- One integer per cell (coordinates stay far below 2^21), so no string is built every tick.
 local function key(x, y) return x * 4194304 + y end
+
+-- The four movers are tick_powered: their tick only runs while they are powered.
 
 -- ---------------------------------------------------------------- piston (36)
 -- Every tick it is powered, pushes the arrow in front one cell forward (into an empty cell).
@@ -19,10 +24,9 @@ local function key(x, y) return x * 4194304 + y end
 arrows.define {
   type = T.PISTON, name = "Piston", toolbar = false, tick_powered = true,
   tick = function(a)
-    if not a.powered then return end
     local fx, fy = a:front(1)
     local tx, ty = a:front(2)
-    arrows.move(fx, fy, tx, ty)
+    move(fx, fy, tx, ty)
   end,
 }
 
@@ -31,14 +35,13 @@ arrows.define {
 arrows.define {
   type = T.SWAP, name = "Swap", toolbar = false, tick_powered = true,
   tick = function(a)
-    if not a.powered then return end
     local fx, fy = a:front(1)
     local bx, by = a:back(1)
-    local f, b = arrows.get(fx, fy), arrows.get(bx, by)
+    local f, b = get(fx, fy), get(bx, by)
     if f and b and f.type == b.type and f.rot == b.rot and f.flip == b.flip and f.extra == b.extra then
       return   -- swapping two equal arrows changes nothing (and claims nothing)
     end
-    arrows.swap(fx, fy, bx, by)
+    swap(fx, fy, bx, by)
   end,
 }
 
@@ -49,10 +52,9 @@ arrows.define {
   type = T.ROTATOR, name = "Rotator", toolbar = false, tick_powered = true,
   desc = "Turns the arrow in front a quarter turn clockwise (counter-clockwise when flipped).",
   tick = function(a)
-    if not a.powered then return end
     local fx, fy = a:front(1)
-    local f = arrows.get(fx, fy)
-    if f then arrows.rotate(fx, fy, (f.rot + (a.flip and 3 or 1)) % 4) end
+    local f = get(fx, fy)
+    if f then rotate(fx, fy, (f.rot + (a.flip and 3 or 1)) % 4) end
   end,
 }
 
@@ -63,14 +65,13 @@ arrows.define {
 arrows.define {
   type = T.MIRROR, name = "Mirror", toolbar = false, tick_powered = true,
   tick = function(a)
-    if not a.powered then return end
     local fx, fy = a:front(1)
-    local f = arrows.get(fx, fy)
+    local f = get(fx, fy)
     if not f then return end
     local r = f.rot
     local nr = (a.rot % 2 == 1) and (6 - r) % 4 or (4 - r) % 4
-    if nr ~= r and not arrows.rotate(fx, fy, nr) then return end
-    arrows.flip(fx, fy, not f.flip)
+    if nr ~= r and not rotate(fx, fy, nr) then return end
+    flip(fx, fy, not f.flip)
   end,
 }
 
@@ -90,10 +91,10 @@ arrows.define {
   late = function(a)
     local k = key(a.x, a.y)
     local firing = fire[k] == a.tick
-    if firing then arrows.send(a:front(1)) end
+    if firing then send(a:front(1)) end
     local want = firing and GLOW or 0
-    if a.signal ~= want then arrows.signal(a.x, a.y, want) end
-    local fp = fingerprint(arrows.get(a:back(1)))
+    if a.signal ~= want then signal(a.x, a.y, want) end
+    local fp = fingerprint(get(a:back(1)))
     if prev[k] ~= nil and fp ~= prev[k] then fire[k] = a.tick + 1 end
     prev[k] = fp
   end,
@@ -113,10 +114,10 @@ arrows.define {
   late = function(a)            -- after this tick's moves, like the built-in sender
     if not a.powered then return end
     for d = 1, 16 do
-      local x, y = arrows.front(a.x, a.y, a.rot, d)
-      local c = arrows.get(x, y)
+      local x, y = front(a.x, a.y, a.rot, d)
+      local c = get(x, y)
       if c and c.type == T.RECEIVER then
-        if not arrows.blocked(x, y) then lit[key(x, y)] = a.tick + 1 end
+        if not blocked(x, y) then lit[key(x, y)] = a.tick + 1 end
         return
       end
     end
@@ -129,9 +130,9 @@ arrows.define {
   desc = "Sends a signal forwards.",
   tick = function(a)
     local sending = lit[key(a.x, a.y)] == a.tick
-    if sending then arrows.send(a:front(1)) end
+    if sending then send(a:front(1)) end
     local want = sending and GLOW or 0
-    if a.signal ~= want then arrows.signal(a.x, a.y, want) end
+    if a.signal ~= want then signal(a.x, a.y, want) end
   end,
 }
 

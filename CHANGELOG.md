@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Maps with mod arrows tick about 1.3 to 1.4x faster than 2.6 (measured on two real maps, one with
+  2,925 mod arrows). Mods behave as before: the state after every tick is the same as in 2.6.
+  - The green arrows mod no longer builds text every tick in the Update detector.
+  - Finding powered arrows skips cells with no lit neighbour and tests send rules as bit masks.
+  - Arrows with nothing to do in a pass are skipped, and edits that would change nothing are not made.
+  - `arrows.get` and the lookup of `arrows` are cheaper in every Lua mod.
+
 ## 2.6 (2026-12-29)
 
 - Much faster per-tick simulation for maps with many mod arrows. The per-arrow tick dispatch was
