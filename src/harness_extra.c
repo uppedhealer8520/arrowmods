@@ -574,7 +574,78 @@ static void bench(void) {
            dt / 1e6, per_tick_us, per_arrowtick_ns);
 }
 
+// AM_MAP=file: place a real map into M. The file is a flat list of six little-endian int32 per arrow
+// (x, y, type, rotation, flip, extra), made from a copy of a saved map by tests/map_cells.py.
+static int32_t (*map_cells)[6]; static size_t map_ncells;
+static size_t load_map(const char *file, int *hist) {
+    FILE *f = fopen(file, "rb"); if (!f) { printf("cannot open %s\n", file); return 0; }
+    fseek(f, 0, SEEK_END); long len = ftell(f); rewind(f);
+    map_cells = malloc(len + 1); map_ncells = fread(map_cells, 24, len / 24, f); fclose(f);
+    for (size_t i = 0; i < map_ncells; i++) {
+        int32_t *q = map_cells[i];
+        Cell c = { 1, (uint8_t)q[2], (uint8_t)q[3], (uint8_t)q[4], (uint16_t)q[5], 0 };
+        place(M, q[0], q[1], &c); hist[q[2] & 255]++;
+    }
+    return map_ncells;
+}
+static void press_buttons(void) {
+    for (size_t i = 0; i < map_ncells; i++) if (map_cells[i][2] == 21 || map_cells[i][2] == 24) g_add_in(M, map_cells[i][0], map_cells[i][1], 0);
+}
+// Checksum of every arrow's type, rotation and signal, independent of chunk order.
+static uint64_t map_hash(int *lit) {
+    uint8_t *mp = (uint8_t *)M, *ctrl = *(uint8_t **)(mp + MAP_CTRL); size_t mask = *(size_t *)(mp + MAP_MASK);
+    uint64_t sum = 0; int n = 0;
+    if (*(size_t *)(mp + MAP_ITEMS)) for (size_t i = 0; i <= mask; i++) {
+        if (ctrl[i] & 0x80) continue;
+        uint8_t *c = *(uint8_t **)(ctrl - (i + 1) * 16 + 8);
+        uint32_t cx = *(uint32_t *)(c + CH_CX), cy = *(uint32_t *)(c + CH_CY);
+        for (uint32_t idx = 0; idx < 256; idx++) {
+            uint8_t *r = c + CH_CELLS + idx * 12;
+            if (!r[R_TYPE]) continue;
+            uint64_t h = ((uint64_t)(cx * 65537u + cy) << 32) ^ (idx << 20) ^ ((uint32_t)r[R_TYPE] << 12) ^ ((r[R_ROT] & 3u) << 8) ^ r[R_SIGNAL];
+            h = (h ^ (h >> 30)) * 0xbf58476d1ce4e5b9ull; h = (h ^ (h >> 27)) * 0x94d049bb133111ebull; sum += h ^ (h >> 31);
+            n += r[R_SIGNAL] != 0;
+        }
+    }
+    if (lit) *lit = n;
+    return sum;
+}
+// AM_MAPBENCH=1: tick a real map (AM_MAP) for about AM_BENCH_MS milliseconds after a warm-up and
+// split the time between the game's tick and arrowmods.
+static uint64_t mb_game;
+static fn6 mb_orig;
+static void *mb_ut(void *a, void *b, void *c, void *d, void *e, void *f) {
+    uint64_t t = now_ns(); void *r = mb_orig(a, b, c, d, e, f); mb_game += now_ns() - t; return r;
+}
+static void mapbench(void) {
+    int hist[256] = {0};
+    for (int i = 0; i < 3; i++) step();
+    size_t cells = load_map(getenv("AM_MAP"), hist);
+    int warm = getenv("AM_WARM") ? atoi(getenv("AM_WARM")) : 100, ms = getenv("AM_BENCH_MS") ? atoi(getenv("AM_BENCH_MS")) : 1500, mods = 0, lit = 0;
+    for (int t = 36; t < 256; t++) if (managed(t)) mods += hist[t];
+    step(); press_buttons();
+    for (int i = 0; i < warm; i++) step();
+    mb_orig = orig_ut[0]; orig_ut[0] = mb_ut;
+    uint64_t t0 = now_ns(), n = 0;
+    while (now_ns() - t0 < (uint64_t)ms * 1000000ull || n < 20) { step(); n++; }
+    double us = (now_ns() - t0) / 1e3 / n, game = mb_game / 1e3 / n;
+    map_hash(&lit);
+    printf("cells %zu mod %d lit %d | tick %.1f us: game %.1f (%.0f%%) mods %.1f | %.0f TPS\n", cells, mods, lit, us, game, 100 * game / us, us - game, 1e6 / us);
+    printf("types:"); for (int t = 1; t < 256; t++) if (hist[t] && (t > 34 || (t >= 22 && t <= 33))) printf(" %d:%d", t, hist[t]); printf("\n");
+}
+
+#ifndef _WIN32
+static void fmtcheck(void) {   // AM_FMT=1: save a few known arrows, to check a map file parser
+    for (int i = 0; i < 3; i++) step();
+    put(3, 5, 1, 1); put(-2, 9, 7, 2); g_set_flip(M, -2, 9, 1, 0); put(-20, -33, 28, 3); g_set_extra(M, -20, -33, 9, 0);
+    VecU8 e = save_reload(0); FILE *f = fopen("fmt.bin", "wb"); fwrite(e.ptr, 1, e.len, f); fclose(f);
+}
+#endif
 static void extra(void) {
+#ifndef _WIN32
+    if (getenv("AM_FMT")) { fmtcheck(); return; }
+#endif
+    if (getenv("AM_MAPBENCH")) { mapbench(); return; }
     if (getenv("AM_BENCH")) { bench(); return; }
     if (getenv("AM_NAMES")) { names(); return; }
     if (getenv("AM_MENU")) { menu(); return; }
