@@ -823,23 +823,29 @@ static int movable(const Cell *c) {
     return 1;
 }
 
-// Does the engine make this cell send this tick? Same test as update_tick: a lit cell with a
-// send rule whose colour is "any" (0) or equals the cell's signal colour.
-static int sends(const uint8_t *r) {
-    uint8_t s = r[R_SIGNAL], t = r[R_TYPE];
-    if (!s || t < 1 || t >= NRULES) return 0;
-    const uint8_t *ru = rule(t);
-    return ru[0] && (ru[1] == 0 || ru[1] == s);
+// The game's send rules in a form that is quick to test: for each type, the signal colour it sends
+// with (0 = any) and, per orientation (rotation * 2 + flip), a bit for each target code it reaches.
+// Made from the game's table by pre_tick, again whenever mods change a rule.
+static struct { uint8_t colour; uint16_t to[8]; } send_tab[256];
+static uint32_t send_tab_gen = (uint32_t)-1;
+static void send_tab_update(void) {
+    if (send_tab_gen == rules_gen) return;
+    memset(send_tab, 0, sizeof send_tab);
+    for (int t = 1; t < NRULES; t++) {
+        const uint8_t *ru = rule(t);
+        if (!ru[0]) continue;
+        send_tab[t].colour = ru[1];
+        for (int o = 0; o < 8; o++)
+            for (int k = 0; k < ru[2 + o] && k < 4; k++) if (ru[10 + o * 4 + k] < 12) send_tab[t].to[o] |= (uint16_t)(1u << ru[10 + o * 4 + k]);
+    }
+    send_tab_gen = rules_gen;
 }
-
-// Does the arrow at r send this tick into the cell its rule reaches with this target code?
-static int feeds(const uint8_t *r, int code) {
-    if (!sends(r)) return 0;
-    const uint8_t *ru = rule(r[R_TYPE]);
-    int o = (r[R_ROT] & 3) * 2 + (r[R_FLIP] & 1);
-    int n = ru[2 + o]; if (n > 4) n = 4;
-    for (int k = 0; k < n; k++) if (ru[10 + o * 4 + k] == code) return 1;
-    return 0;
+// Does the arrow at r send this tick into the cell that target code reaches from it? Same test as
+// update_tick: a lit cell with a send rule whose colour is "any" or equals the cell's signal colour.
+static inline int feeds(const uint8_t *r, int code) {
+    uint8_t s = r[R_SIGNAL], t = r[R_TYPE];
+    if (!s || (send_tab[t].colour && send_tab[t].colour != s)) return 0;
+    return send_tab[t].to[(r[R_ROT] & 3) * 2 + (r[R_FLIP] & 1)] >> code & 1;
 }
 
 // How many arrows are sending into (x,y) this tick. Only the 12 cells a send rule can reach from are
@@ -1118,12 +1124,21 @@ static AmCb gcb[MAX_GCB], lcb[MAX_GCB]; static int ngcb, nlcb;
 // (rotation * 2 + flip). A powered arrow of such a type sends into its targets (arriving next tick).
 static struct { uint8_t set, n, code[8][4]; } soft_rule[AM_MAXTYPES];
 
+// Nothing to do for this arrow in the tick (late = 0) or late pass, whatever its cell holds. Only game
+// types can be told apart by their type byte; hosts (44..63) need the variant from the cell.
+static int idle_type(const St *s, int late) {
+    if (is_host(s->type)) return 0;
+    const TypeDef *d = &tdef[s->type];
+    return late ? !has_cb(&d->late) : !d->glow && !has_cb(&d->tick) && !soft_rule[s->type].set;
+}
+
 // Before the engine runs tick N: work out which managed arrows receive a signal on tick N (from
 // the state the engine is about to send from) and let firing detectors send.
 static void pre_tick(void *map) {
     memo_reset();
     if (!rules_ready()) return;
     apply_rule_patches();
+    send_tab_update();
     MapSt *m = map_get(map);
     if (m->rules_gen != rules_gen) { *((uint8_t *)map + MAP_REBUILD) = 1; m->rules_gen = rules_gen; }
     uint64_t pr0 = debug >= 3 ? now_ns() : 0;
@@ -1159,8 +1174,9 @@ static void post_tick(void *map) {
     for (size_t i = 0; i < ng; i++) {
         Pos p = m->g[i];
         St *s = p.s;
+        if (!s || idle_type(s, 0)) continue;
         uint8_t *r = rec_at(map, p.x, p.y);
-        if (!s || !r || r[R_TYPE] != s->type || s->ptick != m->tick) continue;
+        if (!r || r[R_TYPE] != s->type || s->ptick != m->tick) continue;
         int L = rec_logical(r);
         const TypeDef *d = &tdef[L];
         {
@@ -1199,8 +1215,9 @@ static void post_tick(void *map) {
         for (size_t i = 0; i < m->n; i++) {
             Pos p = m->g[i];
             St *s = p.s;
+            if (!s || idle_type(s, 1)) continue;
             uint8_t *r = rec_at(map, p.x, p.y);
-            if (!s || !r || r[R_TYPE] != s->type) continue;
+            if (!r || r[R_TYPE] != s->type) continue;
             int L = rec_logical(r);
             const TypeDef *d = &tdef[L];
             if (d->kind != K_SCRIPT || !has_cb(&d->late)) continue;
