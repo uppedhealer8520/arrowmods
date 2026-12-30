@@ -545,7 +545,7 @@ static void apply_rule_patches(void) {
 // Small direct-mapped cache of chunk lookups. It is only trusted while the map and its table
 // (ctrl pointer, item count) are unchanged, and it is cleared at the start of every tick pass and
 // after every edit the mod makes, so it never outlives a chunk.
-#define CC_N 64
+#define CC_N 1024
 static struct { uint32_t k, gen; uint8_t *c; } cc[CC_N];
 static uint32_t cc_gen = 1;
 static void *memo_map; static uint8_t *memo_ctrl; static size_t memo_items;
@@ -565,7 +565,7 @@ static uint8_t *chunk_at(void *map, int32_t cx, int32_t cy) {
         memo_map = map; memo_ctrl = ctrl; memo_items = items;
     }
     uint32_t k = ((uint32_t)cx << 16) | ((uint32_t)cy & 0xffff);
-    unsigned slot = ((unsigned)cx * 7u + (unsigned)cy) & (CC_N - 1);
+    unsigned slot = ((unsigned)cx * 37u + (unsigned)cy) & (CC_N - 1);
     if (cc[slot].gen == cc_gen && cc[slot].k == k) return cc[slot].c;
     uint8_t *c = chunk_lookup(map, cx, cy);
     cc[slot].k = k; cc[slot].gen = cc_gen; cc[slot].c = c;
@@ -669,7 +669,7 @@ static St *st_get(void *m, int32_t x, int32_t y, uint8_t type) {
 }
 
 // ------------------------------------------------ managed arrow list per map
-typedef struct { int32_t x, y; St *s; } Pos;
+typedef struct { int32_t x, y; St *s; uint8_t *r; } Pos;   // r: the cell record, only valid from refresh to the engine's tick
 typedef struct {
     void *map, *ctrl; size_t items;
     uint32_t epoch, tick, rules_gen; uint64_t used_at;
@@ -710,10 +710,11 @@ static void list_add(MapSt *m, int32_t x, int32_t y, uint8_t type) {
         if (!p) return;
         m->g = p; m->cap = n;
     }
-    m->g[m->n++] = (Pos){ x, y, s };
+    m->g[m->n++] = (Pos){ x, y, s, NULL };
     s->listed = 1;
 }
 static void rescan(MapSt *m) {
+    // r stays NULL: pre_tick looks the records up
     for (size_t i = 0; i < m->n; i++) if (m->g[i].s) m->g[i].s->listed = 0;
     m->n = 0;
     uint8_t *mp = m->map;
@@ -746,7 +747,8 @@ static void refresh(MapSt *m) {
     size_t keep = 0;
     for (size_t i = 0; i < m->n; i++) {
         Pos p = m->g[i];
-        uint8_t t = type_at(m->map, p.x, p.y);
+        p.r = rec_at(m->map, p.x, p.y);
+        uint8_t t = p.r ? p.r[R_TYPE] : 0;
         St *s = p.s;
         if (managed(t) && s) { m->g[keep++] = p; if (s->type != t) st_get(m->map, p.x, p.y, t); }
         else if (s) s->listed = 0;
@@ -842,11 +844,11 @@ static int feeds(const uint8_t *r, int code) {
 
 // How many arrows are sending into (x,y) this tick. Only the 12 cells a send rule can reach from are
 // checked.
-static int inputs_at(void *map, int32_t x, int32_t y) {
+static int inputs_rec(void *map, int32_t x, int32_t y, const uint8_t *own) {   // own: record of (x,y) or NULL
     // Cells at least two away from the chunk edge read all 12 neighbours from their own chunk.
     int lx = x & 15, ly = y & 15, found = 0;
     if (lx >= 2 && lx <= 13 && ly >= 2 && ly <= 13) {
-        const uint8_t *own = rec_at(map, x, y);
+        if (!own) own = rec_at(map, x, y);
         if (!own) return 0;                        // no chunk, so no neighbours either
         // Most cells have no lit neighbour: look at the 12 signal bytes before anything else.
         #define SIG(dx, dy) own[((dy) * 16 + (dx)) * 12 + R_SIGNAL]
@@ -864,6 +866,8 @@ static int inputs_at(void *map, int32_t x, int32_t y) {
     return found;
 }
 
+static int inputs_at(void *map, int32_t x, int32_t y) { return inputs_rec(map, x, y, NULL); }
+
 static void set_glow(void *map, int32_t x, int32_t y, int colour, int on) {
     uint8_t *r = rec_at(map, x, y);
     uint8_t want = on ? (uint8_t)colour : 0;
@@ -872,9 +876,12 @@ static void set_glow(void *map, int32_t x, int32_t y, int colour, int on) {
 
 static void place(void *map, int32_t x, int32_t y, const Cell *c) {
     g_set_type(map, x, y, c->type, 0, 0x200000000ull, 0);
-    g_set_rot(map, x, y, c->rot, 0);
-    g_set_flip(map, x, y, c->flip, 0);
-    g_set_extra(map, x, y, c->extra, 0);
+    // The new cell usually has these values already; each setter is a costly call even then.
+    memo_reset();
+    const uint8_t *r = rec_at(map, x, y);
+    if (!r || (r[R_ROT] & 3) != c->rot) g_set_rot(map, x, y, c->rot, 0);
+    if (!r || (r[R_FLIP] & 1) != c->flip) g_set_flip(map, x, y, c->flip, 0);
+    if (!r || *(const uint16_t *)(r + R_EXTRA) != c->extra) g_set_extra(map, x, y, c->extra, 0);
 }
 // Move an arrow: same as place, but it keeps its signal state. A freshly placed arrow starts in
 // its initial state, which for some types is not neutral: the one-tick block (type 9) fires when
@@ -1128,7 +1135,7 @@ static void pre_tick(void *map) {
         Pos p = m->g[i];
         St *s = p.s;
         if (!s) continue;
-        s->inputs = inputs_at(map, p.x, p.y) + (s->push_tick == tk ? s->pushes : 0);
+        s->inputs = inputs_rec(map, p.x, p.y, p.r) + (s->push_tick == tk ? s->pushes : 0);
         if (s->inputs && g_blocked(map, p.x, p.y)) s->inputs = 0;
         s->powered = s->inputs > 0;
         s->ptick = tk;
@@ -1158,7 +1165,7 @@ static void post_tick(void *map) {
         const TypeDef *d = &tdef[L];
         {
             if (d->kind != K_SCRIPT) continue;
-            if (d->glow) { set_glow(map, p.x, p.y, d->glow, s->powered); r = rec_at(map, p.x, p.y); if (!r) continue; }
+            if (d->glow && r[R_SIGNAL] != (s->powered ? d->glow : 0)) { set_glow(map, p.x, p.y, d->glow, s->powered); r = rec_at(map, p.x, p.y); if (!r) continue; }
             int rot = r[R_ROT] & 3, flip = r[R_FLIP] & 1;
             if (s->powered && soft_rule[L].set) {
                 const uint8_t *code = soft_rule[L].code[rot * 2 + flip];
