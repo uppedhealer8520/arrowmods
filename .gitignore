@@ -13,3 +13,6 @@ sdk/cpp/counter/plugin.dll
 # vendored tarball (the unpacked source is kept)
 third_party/*.tar.gz
 src/third_party/*.tar.gz
+# comparison tool build output
+src/tests/graphdlc/target/
+src/tests/graphdlc/Cargo.lock

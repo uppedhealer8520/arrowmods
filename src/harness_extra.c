@@ -688,6 +688,34 @@ static void maptrace(int n) {
     }
     fprintf(stderr, "replayed %llu of %d ticks\n", (unsigned long long)rp_total, n);
 }
+// AM_SIGDUMP=file (may be a pipe): tick AM_MAP AM_TRACE times and write what changed, for comparing with
+// another engine. Per tick: number of buttons pressed before it, their indexes (+ 1<<30: held, not clicked), number of arrows whose
+// signal changed, then index and signal of each (all int32; indexes count arrows in the map file).
+// Buttons: all at tick 3 and every 50 ticks after, and one in 8 at random every 7 ticks.
+static void sigdump(int n) {
+    int hist[256] = {0};
+    for (int i = 0; i < 3; i++) step();
+    load_map(getenv("AM_MAP"), hist);
+    FILE *f = fopen(getenv("AM_SIGDUMP"), "wb"); if (!f) return;
+    uint8_t **r = malloc((map_ncells + 1) * sizeof *r), *was = calloc(map_ncells + 1, 1);
+    int32_t *out = malloc((map_ncells * 3 + 2) * sizeof *out);
+    for (size_t i = 0; i < map_ncells; i++) r[i] = rec_at(M, map_cells[i][0], map_cells[i][1]);   // nothing is edited: they stay valid
+    for (int t = 0; t < n; t++) {
+        int32_t k = 1, np = 0, nc = 0;
+        if (t % 50 == 3 || t % 7 == 5) for (size_t i = 0; i < map_ncells; i++) {
+            if ((map_cells[i][2] != 21 && map_cells[i][2] != 24) || (t % 50 != 3 && me_rand(8))) continue;
+            int hold = map_cells[i][2] == 24 && me_rand(2);   // held down: gets a signal; clicked: lights at once
+            if (hold) g_add_in(M, map_cells[i][0], map_cells[i][1], 0); else g_set_sig(M, map_cells[i][0], map_cells[i][1], 5);
+            out[k++] = (int32_t)i | hold << 30; np++;
+        }
+        out[0] = np; int32_t at = k++;
+        step();
+        for (size_t i = 0; i < map_ncells; i++) if (r[i][R_SIGNAL] != was[i]) { was[i] = r[i][R_SIGNAL]; out[k++] = (int32_t)i; out[k++] = was[i]; nc++; }
+        out[at] = nc;
+        if (fwrite(out, 4, (size_t)k, f) != (size_t)k) break;
+    }
+    fclose(f);
+}
 // AM_LOCK=1: the lock mod (modpack/lock) with every game arrow type and with mod arrows.
 static int lk_id;
 static int sig_at(int x, int y) { uint8_t *r = rec_at(M, x, y); return r && r[R_TYPE] ? r[R_SIGNAL] : -1; }
@@ -846,6 +874,7 @@ static void *mb_ut(void *a, void *b, void *c, void *d, void *e, void *f) {
     uint64_t t = now_ns(); void *r = mb_orig(a, b, c, d, e, f); mb_game += now_ns() - t; return r;
 }
 static void mapbench(void) {
+    if (getenv("AM_SIGDUMP")) { sigdump(atoi(getenv("AM_TRACE"))); return; }
     if (getenv("AM_TRACE")) { maptrace(atoi(getenv("AM_TRACE"))); return; }
     int hist[256] = {0};
     for (int i = 0; i < 3; i++) step();
