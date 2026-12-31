@@ -14,12 +14,15 @@
     need 2.7.
 - Fast edits: when a mod turns, mirrors or swaps arrows, the game wires the whole 16x16 chunk and those
   sending into it again. Now arrowmods changes just that arrow instead. Turn it off with a file called
-  `arrowmods.nofast` next to the DLL. Tests give the same map after every tick. A map with
-  about 1,180 such edits per tick goes from 1,150 to 4,100 ticks per second while it loops, and from 565
-  to 900 when it doesn't. Edits next to special arrows (delay, detector, pistons...) still go through the game.
+  `arrowmods.nofast` next to the DLL. Tests give the same map after every tick, and
+  the same list of changes for "Undo mechanism changes" (M). On a map with about 1,180 such edits per tick,
+  the game's own part of a tick drops from about 0.45 to 0.05 ms (test bench). The full game gains less in total: it
+  also spends time on undo history and between ticks, which this does not change. Edits next to special arrows
+  (delay, detector, pistons...) and pushes still go through the game.
 - For Lua mods: `arrows.cell(x, y)` reads a cell without making a table, and `watch = "back"` skips a type's
-  `late` while the arrow is unlit and the cell behind it stays the same (API.md). The green arrows use both: the map
-  above goes from 900 to 1,400 ticks per second when it doesn't loop.
+  `late` while the arrow is unlit and the cell behind it stays the same (API.md). The green arrows use both.
+- An empty file called `arrowmods.timing` next to the DLL makes arrowmods log every 5 seconds where the
+  game's time goes (game tick, mods, undo history, between ticks). Off by default.
 - `arrows.lock(x, y)`: a mod can freeze a cell. Its arrow keeps its signal and no mod can change it.
 - The extra mods are now a separate download, the mod pack: `notgates`, `spreader`, `copier`, `mover`
   and the new `lock` (an arrow that freezes the one in front while powered).
