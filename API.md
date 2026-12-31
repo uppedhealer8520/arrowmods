@@ -148,6 +148,9 @@ carry on with what it was doing. Players can still edit the cell.
 
 Replay is off with an `arrowmods.noreplay` file next to the library or the env var `ARROWMODS_NOREPLAY`.
 
+Fast edits (turns, mirrors and swaps without the game wiring whole chunks again) are on with an
+`arrowmods.fast` file next to the library or the env var `ARROWMODS_FAST=1`. Mods need no changes.
+
 The arrow `a` passed to `tick` / `late`: `x, y, type, rot, flip, extra, signal, powered, hit, inputs, tick`, `locked` (Lua, 2.7),
 `a:front(d)`, `a:back(d)`. JS uses camelCase (`willReceive`, `inBounds`, `onTick`, `onLate`).
 
