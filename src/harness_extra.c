@@ -676,7 +676,62 @@ static void map_edit(void) {
     default: if (there) g_add_in(M, x, y, 0); break;
     }
 }
+// AM_PLAYER=1 (Linux addresses only): what a player does, on top of AM_EDITS: undo and redo an edit, paste
+// a block, restart (N), step back over a few ticks, and put arrows out or light them by hand.
+#ifndef _WIN32
+static uint64_t cell_cfg(int32_t x, int32_t y) { return ((uint64_t (*)(void *, uint64_t))(base + 0x4879310))(M, (uint64_t)(uint32_t)y << 32 | (uint32_t)x); }
+static void cell_cfg_set(int32_t x, int32_t y, uint64_t v) { ((void (*)(void *, uint64_t, uint64_t))(base + FN[F_CELLCFG].va))(M, (uint64_t)(uint32_t)y << 32 | (uint32_t)x, v); }
+static int back_asked, back_done;
+static void player(void) {
+    static struct { int32_t x, y; uint64_t v; } undo[64]; static int nu;
+    int32_t *q = map_cells[me_rand((uint32_t)map_ncells)], x = q[0] + (int32_t)me_rand(3) - 1, y = q[1] + (int32_t)me_rand(3) - 1;
+    uint8_t *r = rec_at(M, x, y); int there = r && r[R_TYPE];
+    static int only = -1; if (only < 0) only = getenv("AM_PLAYER_ONLY") ? atoi(getenv("AM_PLAYER_ONLY")) : 99;
+    switch (only < 99 ? (uint32_t)only : me_rand(12)) {
+    case 0: case 1:                                            // an edit that can be undone
+        if (nu == 64 || !there) break;
+        undo[nu].x = x; undo[nu].y = y; undo[nu++].v = cell_cfg(x, y);
+        if (me_rand(2)) g_set_rot(M, x, y, me_rand(4), 0); else g_remove(M, x, y, 0);
+        break;
+    case 2: case 3: case 4:                                    // undo; swapping the values makes the next one a redo
+        if (nu) { int i = (int)me_rand(nu); uint64_t now = cell_cfg(undo[i].x, undo[i].y); cell_cfg_set(undo[i].x, undo[i].y, undo[i].v); undo[i].v = now; if (me_rand(2)) undo[i] = undo[--nu]; }
+        break;
+    case 5: case 6: {                                          // paste a block copied from elsewhere
+        int32_t *f = map_cells[me_rand((uint32_t)map_ncells)]; int w = 2 + (int)me_rand(9), h = 2 + (int)me_rand(9);
+        for (int j = 0; j < h; j++) for (int i = 0; i < w; i++) { memo_reset(); Cell c = read_cell(M, f[0] + i, f[1] + j); if (c.present) { c.sig = 0; place(M, x + i, y + j, &c); } }
+        break;
+    }
+    case 7: if (!me_rand(4)) ((void (*)(void *))(base + 0x487ddf0))(M); break;
+    case 8: {
+        uint64_t snap[16] = {0}; ((void (*)(void *, void *))(base + 0x4876990))(snap, M);
+        for (int i = (int)me_rand(3); i > 0; i--) step();
+        if (me_rand(2)) ((void (*)(void *, void *))(base + 0x4876990))((uint64_t[16]){0}, M);
+        back_asked++; back_done += ((int (*)(void *, void *))(base + FN[F_SNAPSHOT].va))(M, snap) & 1;
+        break;
+    }
+    default:                                                   // a handful of cells put out or lit
+        for (int k = 0; k < 12; k++) { int32_t *c = map_cells[me_rand((uint32_t)map_ncells)]; memo_reset(); if (type_at(M, c[0], c[1])) { int v = me_rand(3) ? 0 : 5; if (getenv("AM_DUMP")) fprintf(stderr, "set (%d,%d) %d was %d\n", c[0], c[1], v, rec_at(M, c[0], c[1])[4]); g_set_sig(M, c[0], c[1], v); } }
+    }
+}
+#else
+static void player(void) {}
+static int back_asked, back_done;
+#endif
+// What would be drawn again this frame: the chunks queued since the last call, which empties the queue.
+static uint64_t redraw_hash(void) {
+    uint8_t *mp = (uint8_t *)M, *ctrl = *(uint8_t **)(mp + MAP_CTRL); size_t mask = *(size_t *)(mp + MAP_MASK); uint64_t sum = 0;
+    if (*(size_t *)(mp + MAP_ITEMS)) for (size_t i = 0; i <= mask; i++) {
+        if (ctrl[i] & 0x80) continue;
+        uint8_t *c = *(uint8_t **)(ctrl - (i + 1) * 16 + 8); uint64_t at = (uint64_t)*(uint32_t *)(c + CH_CX) << 32 | *(uint32_t *)(c + CH_CY);
+        if (c[CF_REDRAW]) sum += mix64(at * 3 + (c[CF_INDRAW] != 0));
+        if (c[CF_INDRAW]) F64(c, 0)--;                         // the queue's reference
+        c[CF_REDRAW] = c[CF_INDRAW] = 0;
+    }
+    F64(mp, MF_REDRAW + 16) = 0;
+    return sum;
+}
 static void maptrace(int n) {
+    int acts = getenv("AM_PLAYER") != NULL, frame = getenv("AM_FRAME") ? atoi(getenv("AM_FRAME")) : 0;
     int hist[256] = {0}, lit, edits = getenv("AM_EDITS") ? atoi(getenv("AM_EDITS")) : 0, next = edits;
     if (getenv("AM_SEED")) me_seed = (uint32_t)atoi(getenv("AM_SEED"));
     for (int i = 0; i < 3; i++) step();
@@ -684,9 +739,16 @@ static void maptrace(int n) {
     for (int t = 0; t < n; t++) {
         if (t % 50 == 1) press_buttons();
         if (edits && t == next) { map_edit(); next = t + 1 + (int)me_rand(3 * edits) / (me_rand(4) ? 1 : 8); }
-        step(); uint64_t h = map_hash(&lit); printf("t%d %016llx lit %d\n", t, (unsigned long long)h, lit);
+        if (acts && !me_rand(6)) player();
+        if (frame && t % frame == 0) printf("tdraw %016llx\n", (unsigned long long)redraw_hash());
+        step();
+        if (getenv("AM_DUMP") && t >= atoi(getenv("AM_DUMP")) && t <= atoi(getenv("AM_DUMP")) + 1)   // where two runs differ: diff their stderr
+            for (size_t i = 0; i < map_ncells; i++) { uint8_t *r = rec_at(M, map_cells[i][0], map_cells[i][1]); int k = (map_cells[i][1] & 15) * 16 + (map_cells[i][0] & 15); uint8_t *c = r ? r - CH_CELLS - k * 12 : NULL;
+                if (r) fprintf(stderr, "t%d (%d,%d) type %d rot %d flip %d signal %d in %d sent %d\n", t, map_cells[i][0], map_cells[i][1], r[2], r[3], r[8], r[4], c[CF_COUNT + k], F16(c, CF_SEND_P + k * 2) != 0xffff); }
+        uint64_t h = map_hash(&lit); printf("t%d %016llx lit %d\n", t, (unsigned long long)h, lit);
     }
-    fprintf(stderr, "replayed %llu of %d ticks\n", (unsigned long long)rp_total, n);
+    printf("replayed %llu of %d ticks, fast edits %llu, left to the game %llu, steps back %d of %d\n", (unsigned long long)rp_total, n,
+            (unsigned long long)fast_done, (unsigned long long)fast_slow, back_done, back_asked);
 }
 // AM_SIGDUMP=file (may be a pipe): tick AM_MAP AM_TRACE times and write what changed, for comparing with
 // another engine. Per tick: number of buttons pressed before it, their indexes (+ 1<<30: held, not clicked), number of arrows whose

@@ -136,7 +136,7 @@ static const Fn FN[F_COUNT] = {
     [F_COPYREG]   = {0x9414c0, 19, WBIG(0x68, 0x02)},
     [F_TEX]       = {0x7c0270, 19, {0x55,0x56,0x57,0x53,0x48,0x81,0xec,0xa8,0x00,0x00,0x00,0x48,0x8d,0xac,0x24,0x80,0x00,0x00,0x00}},
     [F_GET_TYPE]  = {0x8c55a0, 16, {0x55,0x56,0x57,0x53,0x48,0x83,0xec,0x38,0x48,0x8d,0x6c,0x24,0x30,0x48,0xc7,0x45}},
-    [F_SET_SIG]   = {0x8c8040, 16, {W12,0x48,0x81,0xec,0x28}},
+    [F_SET_SIG]   = {0x8c8040, 19, WBIG(0x28, 0x01)},
     [F_SET_FLIP]  = {0x8c88d0, 16, WSMALL(0x48)},
     [F_SET_ROT]   = {0x8cc330, 16, WSMALL(0x48)},
     [F_SET_EXTRA] = {0x8c57e0, 16, {0x55,0x41,0x57,0x41,0x56,0x41,0x54,0x56,0x57,0x53,0x48,0x83,0xec,0x50,0x48,0x8d}},
@@ -177,7 +177,7 @@ static const Fn FN[F_COUNT] = {
     [F_COPYREG]   = {0x48d8940, 17, PRO_BIG(0x38, 0x02)},
     [F_TEX]       = {0x475edb0, 15, {0x41,0x57,0x41,0x56,0x53,0x48,0x81,0xec,0x80,0x00,0x00,0x00,0x49,0x89,0xfe}},
     [F_GET_TYPE]  = {0x48652a0, 8, {0x41,0x56,0x53,0x50,0x89,0xf1,0xc1,0xf9}},
-    [F_SET_SIG]   = {0x4867810, 8, {0x55,0x41,0x57,0x41,0x56,0x41,0x55,0x41}},
+    [F_SET_SIG]   = {0x4867810, 17, PRO_BIG(0xe8, 0x00)},
     [F_SET_FLIP]  = {0x4867eb0, 8, {0x55,0x41,0x57,0x41,0x56,0x41,0x55,0x41}},
     [F_SET_ROT]   = {0x486ad00, 8, {0x55,0x41,0x57,0x41,0x56,0x41,0x55,0x41}},
     [F_SET_EXTRA] = {0x4865490, 8, {0x55,0x41,0x57,0x41,0x56,0x41,0x55,0x41}},
@@ -689,6 +689,7 @@ typedef struct {
     // put into managed arrows (sent_due) and "next" memory (pulse_due)
     uint32_t id, hit_due, sent_due, pulse_due; H2 hit_sum, sent_sum, pulse_sum;
     // locked cells (arrows.lock): lk = this tick's with what they hold, lk_next = asked for tick lk_due
+    struct Fast *fast;                                        // am_fast.h
     struct Lock *lk, *lk_next; size_t nlk, caplk, nlkn, caplkn; uint32_t lk_due; H2 lk_sum;
 } MapSt;
 // A cell that keeps its state for a tick. type 0: nothing was there when the tick began.
@@ -708,6 +709,7 @@ static MapSt *map_find(void *map) {
     for (int i = 0; i < NMAPS; i++) if (maps[i].map == map) return &maps[i];
     return NULL;
 }
+static void fast_free(struct Fast *f);
 static MapSt *map_get(void *map) {
     MapSt *m = map_find(map);
     if (!m) {
@@ -715,7 +717,7 @@ static MapSt *map_get(void *map) {
         for (int i = 1; i < NMAPS; i++) if (maps[i].used_at < m->used_at) m = &maps[i];
         for (size_t i = 0; i < m->n; i++) if (m->g[i].s) m->g[i].s->listed = 0;
         Pos *g = m->g; size_t cap = m->cap;
-        free(m->lk); free(m->lk_next);
+        free(m->lk); free(m->lk_next); fast_free(m->fast);
         memset(m, 0, sizeof *m);
         m->map = map; m->g = g; m->cap = cap; m->id = ++map_ids;      // epoch 0 -> rescanned on first use
     }
@@ -880,7 +882,8 @@ HIDDEN void note_proj(void *map, uint8_t *chunk, int32_t x, int32_t y) {
 NOTIFY_STUB(stub_set_type, note_set_type, orig_set_type)
 NOTIFY_STUB(stub_proj,     note_proj,     orig_proj)
 NOTIFY_STUB(stub_add_in,   note_add_in,   orig_add_in)
-NOTIFY_STUB(stub_snapshot, note_bulk, orig_snapshot)
+HIDDEN void note_restore(void *map);   // am_fast.h
+NOTIFY_STUB(stub_snapshot, note_restore, orig_snapshot)
 NOTIFY_STUB(stub_cellcfg,  note_bulk, orig_cellcfg)
 NOTIFY_STUB(stub_copyreg,  note_bulk, orig_copyreg)
 
@@ -1139,13 +1142,16 @@ static void dump_cell(const char *tag, void *map, int32_t x, int32_t y) {
 static uint64_t now_ns(void);
 static uint64_t prof_refresh, prof_inputs, prof_dispatch, prof_apply;   // phase breakdown (debug >= 3)
 
+#include "am_fast.h"
 static uint64_t prof_edits;
 static void apply_edits(void *map, uint32_t tick) {
+    MapSt *fm = fast_on ? map_find(map) : NULL;
     uint64_t ap0 = debug >= 3 ? now_ns() : 0;
     if (debug >= 3) prof_edits += eqn;
     for (size_t i = 0; i < eqn; i++) {
         Edit *e = &eq[i];
         memo_reset();
+        if (fm && fast_edit(fm, e)) continue;
         uint8_t t = g_get_type(map, e->x, e->y);
         if (debug >= 2 && e->op != Q_SIGNAL) {
             logf_("t%u map %p edit op %d at (%d,%d) type %d args %d %d %d %d | rec %p %p flags %d %d\n", tick, map, e->op, e->x, e->y, t, e->a, e->b, e->c, e->d,
@@ -1245,6 +1251,7 @@ static void pre_tick(void *map) {
     refresh(m);
     if (debug >= 3) prof_refresh += now_ns() - pr0;
     uint32_t tk = ++m->tick;
+    if (fast_on) fast_begin(m);
     lock_begin(m, tk);
     uint64_t pi0 = debug >= 3 ? now_ns() : 0;
     if (rp_pre(m, tk)) return;
@@ -1257,8 +1264,8 @@ static void pre_tick(void *map) {
             s->powered = s->inputs > 0; s->ptick = tk;
             continue;
         }
-        s->inputs = inputs_rec(map, p.x, p.y, p.r) + (s->push_tick == tk ? s->pushes : 0);
-        if (s->inputs) {
+        s->inputs = (fast_on ? fast_inputs(map, p.x, p.y, p.r) : inputs_rec(map, p.x, p.y, p.r)) + (s->push_tick == tk ? s->pushes : 0);
+        if (s->inputs && (!fast_on || fast_may_block(p.x, p.y, p.r))) {
             int b = g_blocked(map, p.x, p.y) != 0;
             if (rp_pass >= 0) rp_note_blocked(0, p.x, p.y, b);
             if (b) s->inputs = 0;
@@ -2573,6 +2580,7 @@ static int install(void) {
     orig_copyreg  = hook(F_COPYREG,  (void *)stub_copyreg,  "copy_region");
     orig_add_in   = hook(F_ADD_IN,   (void *)stub_add_in,   "add_incoming_signal");
     orig_proj     = hook(F_PROJ,     (void *)stub_proj,     "projectile_incoming");
+    if (fast_on && !(orig_set_sig = hook(F_SET_SIG, (void *)stub_set_sig, "set_arrow_signal"))) { fast_on = 0; logf_("fast edits: not available\n"); }
     int tracking = orig_set_type && orig_snapshot && orig_cellcfg && orig_copyreg;
     g_set_type = (set_type_fn)(base + FN[F_SET_TYPE].va);   // through the stub, so arrows the mod moves stay listed
 
@@ -2678,12 +2686,22 @@ static void read_replay_setting(void) {
     if (rp.off) logf_("loop replay is off\n");
 }
 
+// Fast edits (am_fast.h) are on with env var ARROWMODS_FAST=1 or an arrowmods.fast file next to the
+// library, and off with full tracing (which logs the edits the game makes).
+static void read_fast_setting(void) {
+    char f[4200]; snprintf(f, sizeof f, "%s%carrowmods.fast", libdir, PATHSEP);
+    const char *e = getenv("ARROWMODS_FAST");
+    fast_on = (e ? strcmp(e, "0") != 0 : is_file(f)) && debug < 2;
+    if (fast_on) logf_("fast edits are on\n");
+}
+
 // Common start-up once base and libdir are known: verify the build, load mods, hook.
 static void start(void) {
     snprintf(logpath, sizeof logpath, "%s%carrowmods.log", libdir, PATHSEP);
     read_debug_setting();
     logf_("---- arrowmods " AM_VERSION " loaded\n");
     read_replay_setting();
+    read_fast_setting();
     for (int i = 0; i < F_COUNT; i++)
         if (!code_ok(i)) { logf_("game build not recognised (function %d at %#lx differs); mods disabled\n", i, (unsigned long)FN[i].va); return; }
     load_mods();
