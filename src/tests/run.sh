@@ -22,6 +22,7 @@
 #             after every tick, and replay must really have run
 #   fast      fast edits off and on, on random maps (tests/fast), with random player actions
 #   watch     watch = "back" (the detector) with and without the flag must give the same map; arrows.cell
+#   timing    arrowmods.timing: where a step of the real game spends its time
 #   lock      the lock mod (modpack/lock), arrows.lock
 #   sandbox   tests/sandbox: Lua / Python / JS mods try to escape (files, OS, raw memory, native
 #             code); every attempt must fail. A native plugin not in arrowmods-trust.txt must not load.
@@ -157,6 +158,13 @@ diff -q <(grep '^t' "$WORK/wah.txt") <(grep '^t' "$WORK/rph0off.txt") >/dev/null
 mkdir -p "$WORK/cell/mods"; cp -r tests/cell mods/greenarrows "$WORK/cell/mods/"
 lin "$WORK/cell" AM_EXTRA=1 AM_MAPBENCH=1 AM_MAP="$WORK/fast1.cells" AM_TRACE=100 AM_SEED=1 AM_EDITS=5 >/dev/null
 grep -q "cell: arrows true, empty cells true, wrong 0" "$WORK/cell/arrowmods.log" && echo "ok    arrows.cell" || { echo "FAIL  arrows.cell"; grep cell "$WORK/cell/arrowmods.log" | head -4; fail=1; }
+# timing: off by default; with arrowmods.timing all seven functions are hooked and the log gets its line
+timing_ok() {   # timing_ok <name> <log>
+    if grep -q "^timing is on" "$2" && grep -qE "^timing: [1-9][0-9]* steps/s, .* [1-9][0-9]* mod edits per step \| us per step: total [1-9]" "$2"; then echo "ok    $1"
+    else echo "FAIL  $1"; grep timing "$2" | head -4; fail=1; fi
+}
+mkdir -p "$WORK/tm"; cp -r "$WORK/green/mods" "$WORK/tm/"; : > "$WORK/tm/arrowmods.timing"
+lin "$WORK/tm" AM_EXTRA=1 AM_MAPBENCH=1 AM_TIME=1 AM_RECORD=1 AM_MAP="$WORK/fast4.cells" >/dev/null &
 # lock: the lock mod with every game type and with movers, other locks and an empty cell
 lin "$WORK/rp" AM_EXTRA=1 AM_LOCK=1 | clean > "$WORK/lock.txt"; check lock "$WORK/lock.txt"
 # sandbox: escapes logged by the test mods, plus the untrusted native plugin (same e_native)
@@ -165,6 +173,9 @@ rm -f "$WORK/sb/mods/e_native/plugin.dll" "$WORK/sb/mods/e_native/plugin.cpp"
 lin "$WORK/sb" >/dev/null
 grep -E "SB |e_native|native plugin|not loaded|sandbox" "$WORK/sb/arrowmods.log" | clean > "$WORK/sandbox.txt"
 check sandbox "$WORK/sandbox.txt"
+
+wait; timing_ok timing "$WORK/tm/arrowmods.log"
+grep -q "timing" "$WORK/fs1/arrowmods.log" && { echo "FAIL  timing is not off by default"; fail=1; }
 
 [ -n "${KEEP_WGSL:-}" ] && { mkdir -p "$KEEP_WGSL/lin" "$KEEP_WGSL/win"; cp "$WORK/col"/colour_*.wgsl "$KEEP_WGSL/lin/"; }
 
@@ -193,6 +204,7 @@ if [ $win = 1 ]; then
     winrun "$WORK/rp/mods" "$WORK/w_rp.txt" AM_EXTRA=1 AM_REPLAY=1
     replay_ok "win replay (== Linux, replay off)" "$WORK/w_rp.txt" "$WORK/rp_off.txt"
     for r in 0 1; do winrun "$WORK/green/mods" "$WORK/w_fast$r.txt" AM_EXTRA=1 AM_MAPBENCH=1 AM_MAP="$WORK/fast4.cells" AM_TRACE=400 AM_SEED=4 AM_EDITS=5 AM_FRAME=9 ARROWMODS_FAST=$r; done
+    winrun "$WORK/green/mods" "$WORK/w_tm.txt" AM_EXTRA=1 AM_MAPBENCH=1 AM_TIME=1 AM_MAP="$WORK/fast4.cells" ARROWMODS_TIMING=1; timing_ok "win timing" "$WORK/win/arrowmods.log"
     fast_ok "win fast edits" "$WORK/w_fast0.txt" "$WORK/w_fast1.txt"
     for s in main extra api2 inputs many lock; do
         if diff -q "$WORK/$s.txt" "$WORK/w_$s.txt" >/dev/null; then echo "ok    win $s (== Linux)"

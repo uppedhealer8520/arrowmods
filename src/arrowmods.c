@@ -110,6 +110,14 @@ enum {
     F_PROJ,      // chunk_updates::projectile_incoming(map, chunk, x, y, amount)
     F_SINGLE,    // SelectedMap::set_single_arrow_with_payloads(sel, packed cell, a, b): picking a type
     F_LAYOUT,    // GameToolbarUi::refresh_layout(self): rebuilds the toolbar slots and icons
+    // only hooked for timing (am_time.h)
+    F_SIMSTEP,   // GameScene::update_simulation_once_with_history(self, bool)
+    F_MAPSNAP,   // GameMap::snapshot(sret, self)
+    F_PREDICT,   // GameScene::update_signal_prediction(self, time, time)
+    F_BACKHIST,  // GameMap::finish_history_tick(self, snapshot)
+    F_UNDOHIST,  // GameScene::finish_construction_recording_with_history(sret, self, recording, bool)
+    F_CHANGES,   // GameMap::finish_structural_changes(sret, self)
+    F_UNDOREC,   // Controls::record_simulation_action(self, action)
     F_COUNT
 };
 typedef struct { uint32_t va; uint8_t n; uint8_t b[24]; } Fn;
@@ -148,6 +156,13 @@ static const Fn FN[F_COUNT] = {
     [F_PROJ]      = {0x8e1f60, 21, {0x55,0x56,0x57,0x53,0x48,0x83,0xec,0x48,0x48,0x8d,0x6c,0x24,0x40,0x48,0xc7,0x45,0x00,0xfe,0xff,0xff,0xff}},
     [F_SINGLE]    = {0x8c2f40, 19, WBIG(0xa8, 0x00)},
     [F_LAYOUT]    = {0x5098d0, 19, WBIG(0xa8, 0x00)},
+    [F_SIMSTEP]   = {0x7a2300, 19, WBIG(0x98, 0x08)},
+    [F_MAPSNAP]   = {0x8d9800, 19, WBIG(0xa8, 0x01)},
+    [F_PREDICT]   = {0x68cd00, 19, WBIG(0xa8, 0x0a)},
+    [F_BACKHIST]  = {0x8dc680, 19, WBIG(0x58, 0x02)},
+    [F_UNDOHIST]  = {0x6305c0, 19, WBIG(0xa8, 0x03)},
+    [F_CHANGES]   = {0x8ddd00, 19, WBIG(0x18, 0x01)},
+    [F_UNDOREC]   = {0x668cc0, 19, WBIG(0x98, 0x00)},
 };
 #define VA_RULES 0x540ad50   // send_rule_table: [SendRuleDirections; 44] (42 bytes each)
 // Renderer type limit: "mov $26,reg; cmp $43,%al; ja" draws every type above 43 as type 26.
@@ -190,6 +205,13 @@ static const Fn FN[F_COUNT] = {
     [F_PROJ]      = {0x487e850, 19, {0x41,0x57,0x41,0x56,0x41,0x54,0x53,0x50,0x48,0x83,0x7e,0x10,0x00,0x0f,0x85,0x2d,0x01,0x00,0x00}},
     [F_SINGLE]    = {0x4863280, 17, PRO_BIG(0x98, 0x00)},
     [F_LAYOUT]    = {0x45639a0, 10, {L10}},
+    [F_SIMSTEP]   = {0x473c230, 17, PRO_BIG(0x18, 0x08)},
+    [F_MAPSNAP]   = {0x4876990, 17, PRO_BIG(0x68, 0x01)},
+    [F_PREDICT]   = {0x467a6d0, 17, PRO_BIG(0x28, 0x0a)},
+    [F_BACKHIST]  = {0x48794f0, 17, PRO_BIG(0xd8, 0x01)},
+    [F_UNDOHIST]  = {0x4632000, 17, PRO_BIG(0x48, 0x03)},
+    [F_CHANGES]   = {0x487a770, 17, PRO_BIG(0xe8, 0x00)},
+    [F_UNDOREC]   = {0x46597c0, 14, {L10,0x48,0x83,0xec,0x58}},
 };
 #define VA_RULES 0x54c8210   // send_rule_table: [SendRuleDirections; 44] (42 bytes each)
 #define RENDER_PATCHES \
@@ -511,7 +533,9 @@ HIDDEN void note_crights(void *self, void *rights) { ui_controls = self; add_row
 HIDDEN void note_qpick(void *ctl, unsigned type) { (void)type; ui_controls = ctl; add_rows_to(ctl_groups(ctl), 1); }
 // Controls::update runs every frame, so the rows are (re)added there; a no-op once present.
 static void poll_page_keys(void);
+static uint64_t tm_frames;                     // frames drawn, for am_time.h
 HIDDEN void note_controls(void *ctl) {
+    tm_frames++;
     ui_controls = ctl;
     if (debug >= 2 && ui_toolbar) {
         static uint64_t last = (uint64_t)-1;
@@ -1145,11 +1169,12 @@ static uint64_t now_ns(void);
 static uint64_t prof_refresh, prof_inputs, prof_dispatch, prof_apply;   // phase breakdown (debug >= 3)
 
 #include "am_fast.h"
-static uint64_t prof_edits;
+static uint64_t prof_edits, edits_total;
 static void apply_edits(void *map, uint32_t tick) {
     MapSt *fm = fast_on ? map_find(map) : NULL;
     uint64_t ap0 = debug >= 3 ? now_ns() : 0;
     if (debug >= 3) prof_edits += eqn;
+    edits_total += eqn;
     for (size_t i = 0; i < eqn; i++) {
         Edit *e = &eq[i];
         memo_reset();
@@ -1405,19 +1430,22 @@ static uint64_t now_ns(void) {
 static uint64_t now_ns(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec; }
 #endif
 static uint64_t prof_ns, prof_game, prof_n, prof_t;
+#include "am_time.h"
 
 static void *tick(int v, void *map, void *a2, void *a3, void *a4, void *a5, void *a6) {
-    uint64_t t0 = debug ? now_ns() : 0;
+    int timed = tm_depth && !tm_predicting;
+    uint64_t t0 = debug || timed ? now_ns() : 0;
     LOCK();
     pre_tick(map);
     UNLOCK();
-    uint64_t t1 = debug ? now_ns() : 0;
+    uint64_t t1 = debug || timed ? now_ns() : 0;
     void *ret = orig_ut[v](map, a2, a3, a4, a5, a6);
-    uint64_t t2 = debug ? now_ns() : 0;
+    uint64_t t2 = debug || timed ? now_ns() : 0;
     LOCK();
     post_tick(map);
     lkt_base = NULL;
     UNLOCK();
+    if (timed) { tm_mods += (t1 - t0) + (now_ns() - t2); tm_game += t2 - t1; }
     if (debug) {
         uint64_t t3 = now_ns();
         prof_ns += (t1 - t0) + (t3 - t2); prof_game += t2 - t1; prof_n++;
@@ -2622,6 +2650,8 @@ static int install(void) {
     orig_layout = (layout_fn)hook(F_LAYOUT, (void *)hk_layout, "toolbar layout");
 #endif
 
+    tm_install();
+
     // Variant types (see "variant types"): caves in the 4 sprite sites, alias bytes, atlas growth.
     int cok = caves_match(), want = 0;
     for (int L = AM_FIRST_MOD + AM_NHOST; L < AM_MAXTYPES; L++) want += tdef[L].kind == K_SCRIPT;
@@ -2722,6 +2752,7 @@ static void start(void) {
     logf_("---- arrowmods " AM_VERSION " loaded\n");
     read_replay_setting();
     read_fast_setting();
+    { char f[4200]; snprintf(f, sizeof f, "%s%carrowmods.timing", libdir, PATHSEP); const char *e = getenv("ARROWMODS_TIMING"); tm_on = e ? strcmp(e, "0") != 0 : is_file(f); }
     for (int i = 0; i < F_COUNT; i++)
         if (!code_ok(i)) { logf_("game build not recognised (function %d at %#lx differs); mods disabled\n", i, (unsigned long)FN[i].va); return; }
     load_mods();

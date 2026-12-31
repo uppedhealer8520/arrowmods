@@ -935,7 +935,13 @@ static fn6 mb_orig;
 static void *mb_ut(void *a, void *b, void *c, void *d, void *e, void *f) {
     uint64_t t = now_ns(); void *r = mb_orig(a, b, c, d, e, f); mb_game += now_ns() - t; return r;
 }
+static void *time_step(void *a, void *b, void *c, void *d, void *e, void *f) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; step(); return NULL; }
 static void mapbench(void) {
+    if (getenv("AM_TIME")) {                       // the timing log: the harness's step in place of the game's, for 6 seconds
+        int h[256] = {0}; load_map(getenv("AM_MAP"), h); tm_orig[TM_STEP] = time_step;
+        for (uint64_t t0 = now_ns(); now_ns() - t0 < 5500000000ull;) tm_step(0, 0, 0, 0, 0, 0);
+        return;
+    }
     if (getenv("AM_SIGDUMP")) { sigdump(atoi(getenv("AM_TRACE"))); return; }
     if (getenv("AM_TRACE")) { maptrace(atoi(getenv("AM_TRACE"))); return; }
     int hist[256] = {0};
