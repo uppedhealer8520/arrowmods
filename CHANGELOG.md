@@ -17,6 +17,9 @@
   `arrowmods.nofast` next to the DLL. Tests give the same map after every tick. A map with
   about 1,180 such edits per tick goes from 1,150 to 4,100 ticks per second while it loops, and from 565
   to 900 when it doesn't. Edits next to special arrows (delay, detector, pistons...) still go through the game.
+- For Lua mods: `arrows.cell(x, y)` reads a cell without making a table, and `watch = "back"` skips a type's
+  `late` while the arrow is unlit and the cell behind it stays the same (API.md). The green arrows use both: the map
+  above goes from 900 to 1,400 ticks per second when it doesn't loop.
 - `arrows.lock(x, y)`: a mod can freeze a cell. Its arrow keeps its signal and no mod can change it.
 - The extra mods are now a separate download, the mod pack: `notgates`, `spreader`, `copier`, `mover`
   and the new `lock` (an arrow that freezes the one in front while powered).

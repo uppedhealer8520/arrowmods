@@ -9,7 +9,7 @@
 local GLOW = arrows.GLOW
 local T = arrows.types
 -- Locals, because these run for every arrow on every tick.
-local get, move, swap, rotate, flip = arrows.get, arrows.move, arrows.swap, arrows.rotate, arrows.flip
+local cell, move, swap, rotate, flip = arrows.cell, arrows.move, arrows.swap, arrows.rotate, arrows.flip
 local send, signal, front, blocked = arrows.send, arrows.signal, arrows.front, arrows.blocked
 
 -- One integer per cell (coordinates stay far below 2^21), so no string is built every tick.
@@ -40,9 +40,12 @@ arrows.define {
   tick = function(a)
     local fx, fy = a:front(1)
     local bx, by = a:back(1)
-    local f, b = get(fx, fy), get(bx, by)
-    if f and b and f.type == b.type and f.rot == b.rot and f.flip == b.flip and f.extra == b.extra then
-      return   -- swapping two equal arrows changes nothing (and claims nothing)
+    local t, r, f, _, e = cell(fx, fy)
+    if t then
+      local t2, r2, f2, _, e2 = cell(bx, by)
+      if t == t2 and r == r2 and f == f2 and e == e2 then
+        return   -- swapping two equal arrows changes nothing (and claims nothing)
+      end
     end
     swap(fx, fy, bx, by)
   end,
@@ -56,8 +59,8 @@ arrows.define {
   desc = "Turns the arrow in front a quarter turn clockwise (counter-clockwise when flipped).",
   tick = function(a)
     local fx, fy = a:front(1)
-    local f = get(fx, fy)
-    if f then rotate(fx, fy, (f.rot + (a.flip and 3 or 1)) % 4) end
+    local t, r = cell(fx, fy)
+    if t then rotate(fx, fy, (r + (a.flip and 3 or 1)) % 4) end
   end,
 }
 
@@ -69,12 +72,11 @@ arrows.define {
   type = T.MIRROR, name = "Mirror", toolbar = false, tick_powered = true, replay = true,
   tick = function(a)
     local fx, fy = a:front(1)
-    local f = get(fx, fy)
-    if not f then return end
-    local r = f.rot
+    local t, r, f = cell(fx, fy)
+    if not t then return end
     local nr = (a.rot % 2 == 1) and (6 - r) % 4 or (4 - r) % 4
     if nr ~= r and not rotate(fx, fy, nr) then return end
-    flip(fx, fy, not f.flip)
+    flip(fx, fy, not f)
   end,
 }
 
@@ -86,13 +88,14 @@ local prev = arrows.memory()        -- key -> fingerprint of the cell behind
 local fire = arrows.memory("next")  -- key -> 1: fires in the next tick
 local prev_set, fire_get, fire_set = prev.set, fire.get, fire.set
 
-local function fingerprint(c)
-  if not c then return -1 end
-  return (((c.type * 4 + c.rot) * 2 + (c.flip and 1 or 0)) * 256 + c.signal) * 65536 + c.extra
+local function fingerprint(type, rot, flipped, sig, extra)
+  if not type then return -1 end
+  return (((type * 4 + rot) * 2 + (flipped and 1 or 0)) * 256 + sig) * 65536 + extra
 end
 
 arrows.define {
   type = T.DETECTOR, name = "Update detector", glow = false, toolbar = false, replay = true,
+  watch = "back",   -- late is skipped while there is nothing to do: unlit, and the cell behind stays the same
   late = function(a)
     if a.locked then                       -- frozen: a lit one keeps sending, an unlit one sees nothing
       if a.signal ~= 0 then send(a:front(1)) end
@@ -103,7 +106,7 @@ arrows.define {
     if firing then send(a:front(1)) end
     local want = firing and GLOW or 0
     if a.signal ~= want then signal(a.x, a.y, want) end
-    local fp = fingerprint(get(a:back(1)))
+    local fp = fingerprint(cell(a:back(1)))
     local old = prev_set(k, fp)
     if old ~= nil and fp ~= old then fire_set(k, 1) end
   end,
@@ -125,8 +128,7 @@ arrows.define {
     if not a.powered then return end
     for d = 1, 16 do
       local x, y = front(a.x, a.y, a.rot, d)
-      local c = get(x, y)
-      if c and c.type == T.RECEIVER then
+      if cell(x, y) == T.RECEIVER then
         if not blocked(x, y) then lit_set(key(x, y), 1) end
         return
       end

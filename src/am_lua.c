@@ -55,6 +55,12 @@ static int l_define(lua_State *s) {
     lua_getfield(s, 1, "toolbar"); if (!lua_isnil(s, -1)) d.toolbar = lua_toboolean(s, -1); lua_pop(s, 1);
     lua_getfield(s, 1, "tick_powered"); d.tick_powered = lua_toboolean(s, -1); lua_pop(s, 1);
     lua_getfield(s, 1, "replay"); d.replay = lua_toboolean(s, -1); lua_pop(s, 1);
+    lua_getfield(s, 1, "watch");
+    if (!lua_isnil(s, -1)) {
+        if (!lua_isstring(s, -1) || strcmp(lua_tostring(s, -1), "back")) return luaL_error(s, "arrows.define: watch must be \"back\"");
+        d.watch = 1;
+    }
+    lua_pop(s, 1);
     d.tick = fn_field(s, 1, "tick");
     d.late = fn_field(s, 1, "late");
     char err[256];
@@ -162,6 +168,15 @@ static int l_get(lua_State *s) {
     if (!am_get(checkint(s, 1), checkint(s, 2), &c)) { lua_pushnil(s); return 1; }
     push_cell(s, &c);
     return 1;
+}
+// arrows.cell(x, y) -> type, rot, flip, signal, extra (nil when empty): get without making a table
+static int l_cell(lua_State *s) {
+    need_cb(s, "cell");
+    AmCell c;
+    if (!am_get(checkint(s, 1), checkint(s, 2), &c)) { lua_pushnil(s); return 1; }
+    lua_pushinteger(s, c.type); lua_pushinteger(s, c.rot); lua_pushboolean(s, c.flip);
+    lua_pushinteger(s, c.signal); lua_pushinteger(s, c.extra);
+    return 5;
 }
 #define RET(v) do { lua_pushboolean(s, (v)); return 1; } while (0)
 static int l_set(lua_State *s) {
@@ -285,7 +300,7 @@ static const luaL_Reg API[] = {
     {"set", l_set}, {"remove", l_remove}, {"move", l_move}, {"swap", l_swap}, {"rotate", l_rotate},
     {"flip", l_flip}, {"extra", l_extra}, {"signal", l_signal}, {"send", l_send}, {"will_receive", l_will_receive},
     {"in_bounds", l_in_bounds}, {"blocked", l_blocked}, {"claimed", l_claimed}, {"lock", l_lock}, {"locked", l_locked},
-    {"memory", l_memory}, {"tick", l_tick}, {"front", l_front}, {"log", l_log},
+    {"memory", l_memory}, {"cell", l_cell}, {"tick", l_tick}, {"front", l_front}, {"log", l_log},
     {NULL, NULL}
 };
 

@@ -69,6 +69,7 @@ typedef struct {
     AmCb tick, late;
     const char *when;       // tooltip "Activates:" line (desc is "On activation:"), may be NULL
     int replay;             // 2.7: the callbacks may be replayed when the map loops (Lua: replay = true)
+    int watch;              // 2.7: skip late while the cell behind stays the same (Lua: watch = "back")
 } AmDef;
 AM_HIDDEN int am_define(const AmDef *d, char *err, size_t errn);   // the type's ID, or 0
 // The signal colour (1..15) for a colour name such as "cyan". 0 and err on failure.

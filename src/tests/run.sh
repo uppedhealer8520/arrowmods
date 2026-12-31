@@ -21,6 +21,7 @@
 #   replay    looping green arrow machines with edits: loop replay on and off must give the same map
 #             after every tick, and replay must really have run
 #   fast      fast edits off and on, on random maps (tests/fast), with random player actions
+#   watch     watch = "back" (the detector) with and without the flag must give the same map; arrows.cell
 #   lock      the lock mod (modpack/lock), arrows.lock
 #   sandbox   tests/sandbox: Lua / Python / JS mods try to escape (files, OS, raw memory, native
 #             code); every attempt must fail. A native plugin not in arrowmods-trust.txt must not load.
@@ -134,6 +135,28 @@ for r in 0 1; do
     (unset ARROWMODS_FAST; lin "$WORK/fs$r" AM_EXTRA=1 AM_MAPBENCH=1 AM_MAP="$WORK/fast1.cells" AM_TRACE=400 AM_SEED=1 AM_EDITS=5) > "$WORK/fs$r.txt"
 done
 fast_ok "fast edits: on by default, arrowmods.nofast" "$WORK/fs0.txt" "$WORK/fs1.txt"
+# watch: greenarrows with and without its watch line, with random edits and player actions
+mkdir -p "$WORK/nowatch"; cp -r "$WORK/rp/mods" "$WORK/nowatch/"; sed -i '/watch = "back"/d' "$WORK/nowatch/mods/greenarrows/main.lua"
+for s in 1 2 3 4 5 6; do
+    python3 tests/fast/map.py "$WORK/watch$s.cells" $s detectors
+    [ $((s % 2)) = 0 ] && nr=ARROWMODS_NOREPLAY=1 || nr=AM_X=1
+    for d in rp nowatch; do
+        mkdir -p "$WORK/wa$s$d"; cp -r "$WORK/$d/mods" "$WORK/wa$s$d/"
+        lin "$WORK/wa$s$d" AM_EXTRA=1 AM_MAPBENCH=1 AM_MAP="$WORK/watch$s.cells" AM_TRACE=1500 AM_SEED=$s AM_EDITS=5 AM_EDIT_LOCKS=1 \
+            AM_PLAYER=1 $nr > "$WORK/wa$s$d.txt" &
+    done
+done; wait
+for s in 1 2 3 4 5 6; do
+    if [ "$(grep -c '^t[0-9]' "$WORK/wa${s}rp.txt")" = 1500 ] && diff -q <(grep '^t' "$WORK/wa${s}rp.txt") <(grep '^t' "$WORK/wa${s}nowatch.txt") >/dev/null &&
+       [ "$(sed -n 's/.*late calls skipped //p' "$WORK/wa${s}rp.txt")" -gt 1000 ] && grep -q 'late calls skipped 0$' "$WORK/wa${s}nowatch.txt"; then echo "ok    watch, map $s"
+    else echo "FAIL  watch, map $s"; diff "$WORK/wa${s}rp.txt" "$WORK/wa${s}nowatch.txt" | head -4; fail=1; fi
+done
+# the replay runs above again without the flag: locks, restarts, steps back and a second map
+lin "$WORK/nowatch" AM_EXTRA=1 AM_REPLAY=2 AM_UT=0 ARROWMODS_NOREPLAY=1 > "$WORK/wah.txt"
+diff -q <(grep '^t' "$WORK/wah.txt") <(grep '^t' "$WORK/rph0off.txt") >/dev/null && echo "ok    watch, second map" || { echo "FAIL  watch, second map"; fail=1; }
+mkdir -p "$WORK/cell/mods"; cp -r tests/cell mods/greenarrows "$WORK/cell/mods/"
+lin "$WORK/cell" AM_EXTRA=1 AM_MAPBENCH=1 AM_MAP="$WORK/fast1.cells" AM_TRACE=100 AM_SEED=1 AM_EDITS=5 >/dev/null
+grep -q "cell: arrows true, empty cells true, wrong 0" "$WORK/cell/arrowmods.log" && echo "ok    arrows.cell" || { echo "FAIL  arrows.cell"; grep cell "$WORK/cell/arrowmods.log" | head -4; fail=1; }
 # lock: the lock mod with every game type and with movers, other locks and an empty cell
 lin "$WORK/rp" AM_EXTRA=1 AM_LOCK=1 | clean > "$WORK/lock.txt"; check lock "$WORK/lock.txt"
 # sandbox: escapes logged by the test mods, plus the untrusted native plugin (same e_native)

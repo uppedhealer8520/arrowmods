@@ -91,6 +91,8 @@ local ID = arrows.define {
   replay = true,              -- optional (2.7, Lua): allows arrowmods to repeat this type's edits when a
                               -- machine loops. Only for types that keep nothing in variables (use
                               -- arrows.memory) and use no random numbers; see API.md
+  watch = "back",             -- optional (2.7, Lua): skip late while the arrow is unlit and the cell behind
+                              -- it stays the same, for types that only react to changes there; see API.md
   sprite = "pusher.png",      -- optional, relative to the mod's folder; any size, scaled to 256x256
   rules = { ... },            -- optional, same as arrows.rules
   tick = function(a) end,     -- optional, every tick, for every arrow of this type

@@ -61,6 +61,7 @@ typedef struct {
     uint8_t kind, glow, toolbar;
     uint8_t tick_powered;   // skip the tick callback when the arrow is not powered (opt-in, 2.6+)
     uint8_t replay;         // its callbacks may be replayed when the map loops (2.7, am_replay.h)
+    uint8_t watch;          // late is skipped while the cell behind stays the same (2.7, watch_quiet)
     AmCb tick, late;        // per-arrow callbacks (phase 3 and phase 5)
     char name[48], mod[64], key[48], desc[256], when[256];
 } TypeDef;
@@ -621,6 +622,7 @@ typedef struct {
     uint32_t hit_tick;     // a projectile hits it on this tick
     int inputs;            // signals coming in on tick ptick (2.5)
     int pushes;            // how many of them are sends and player input for push_tick
+    uint64_t wcell; uint32_t wtick; uint8_t wnew;   // watch_quiet: the cell behind, when it was seen, it was new then
 } St;
 static St *st; static size_t stcap, stcount;
 static void relink_all(void);   // St entries move on rehash: lists keep pointers to them
@@ -1278,12 +1280,29 @@ static void pre_tick(void *map) {
     if (debug >= 3) prof_inputs += now_ns() - pi0;
 }
 
+// watch = "back": may this arrow's late callback be skipped? Only if it is unlit and not locked, and the
+// cell behind it was the same in the last two ticks. Mod memory is shared by all maps, so nothing is
+// skipped on the first tick after another map was ticked (same_map).
+static uint64_t watch_skips;
+static int watch_quiet(MapSt *m, St *s, const Pos *p, const uint8_t *r, int L, int same_map) {
+    static const int DX[4] = {0,1,0,-1}, DY[4] = {-1,0,1,0};
+    if (m->nlk && lock_at(p->x, p->y)) { s->wcell = 0; return 0; }
+    int rot = r[R_ROT] & 3; AmCell c;
+    uint64_t f = 1ull << 63 | (uint64_t)L << 42 | (uint64_t)rot << 40;      // never 0
+    if (am_get(p->x - DX[rot], p->y - DY[rot], &c))
+        f |= 1ull << 62 | (uint64_t)c.type << 27 | (uint64_t)(c.rot & 3) << 25 | (uint64_t)(c.flip != 0) << 24 | (uint64_t)(c.signal & 255) << 16 | (uint64_t)(c.extra & 0xffff);
+    int is_new = !same_map || s->wtick + 1 != m->tick || s->wcell != f, quiet = !is_new && !s->wnew && !r[R_SIGNAL];
+    s->wcell = f; s->wtick = m->tick; s->wnew = (uint8_t)is_new;
+    return quiet && rp_pass < 0;                               // a recording needs every call
+}
+
 // After the engine ran tick N: glow, soft sends and the tick callbacks (all reading the state as
 // the engine left it), then apply their edits, then the late phase.
 static void post_tick(void *map) {
     memo_reset();
     MapSt *m = map_find(map);
     if (!m || !rules_ready()) return;
+    static uint32_t last_map; int same_map = last_map == m->id; last_map = m->id;
     if (m->nlk) lock_hold(m);
     if (!m->n && !ngcb && !nlcb) return;
 
@@ -1356,6 +1375,7 @@ late:
             int L = rec_logical(r);
             const TypeDef *d = &tdef[L];
             if (d->kind != K_SCRIPT || !has_cb(&d->late)) continue;
+            if (d->watch && watch_quiet(m, s, &p, r, L, same_map)) { if (!d->replay) rp_impure = 1; watch_skips++; continue; }
             AmArrow a = { p.x, p.y, L, r[R_ROT] & 3, r[R_FLIP] & 1, rec_extra(r), r[R_SIGNAL],
                           s->ptick == m->tick ? s->powered : 0, m->tick, s->hit_tick == m->tick,
                           s->ptick == m->tick ? s->inputs : 0 };
@@ -2215,7 +2235,7 @@ HIDDEN int am_define(const AmDef *d, char *err, size_t errn) {
     if (t->kind == K_SCRIPT) logf_("  note: %s redefines type %d (was defined by %s)\n", loading_mod, type, t->mod);
     else if (type >= AM_FIRST_MOD) host_live[L_host(type)]++;
     t->kind = K_SCRIPT; t->glow = (uint8_t)d->glow; t->toolbar = (uint8_t)!!d->toolbar;
-    t->tick_powered = (uint8_t)!!d->tick_powered; t->replay = (uint8_t)!!d->replay;
+    t->tick_powered = (uint8_t)!!d->tick_powered; t->replay = (uint8_t)!!d->replay; t->watch = (uint8_t)!!d->watch;
     t->tick = d->tick; t->late = d->late;
     snprintf(t->name, sizeof t->name, "%s", d->name ? d->name : "");
     snprintf(t->desc, sizeof t->desc, "%s", d->desc ? d->desc : "");

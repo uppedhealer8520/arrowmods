@@ -86,7 +86,7 @@ Load time (top level of the mod only):
 
 | Call | What it does |
 | --- | --- |
-| `define{ key, type, name, when, desc, sprite, rules, glow, toolbar, tick_powered, replay, tick, late }` | define or take over a type, returns its ID. `key` for a new type, `type` for 1..43 |
+| `define{ key, type, name, when, desc, sprite, rules, glow, toolbar, tick_powered, replay, watch, tick, late }` | define or take over a type, returns its ID. `key` for a new type, `type` for 1..43 |
 | `rules(id, { colour, targets })`, `rules(id, nil)` | send rules, for any type 1..5163 |
 | `sprite(id, "file.png")` | sprite, for any type 1..5163 |
 | `toolbar{ ids... }` | add a toolbar row |
@@ -100,6 +100,7 @@ During a callback (`tick`, `late`, `on_tick`, `on_late`):
 | Call | Returns |
 | --- | --- |
 | `get(x, y)` | nil, or `{ type, rot, flip, signal, extra }` |
+| `cell(x, y)` | Lua only (2.7): the same as `get`, but as five values `type, rot, flip, signal, extra` (one nil when empty). Quicker, as no table is made |
 | `blocked(x, y)` | the cell is blocked by an active blocker (the game's own check) |
 | `will_receive(x, y)` | a signal reaches (x, y) next tick |
 | `in_bounds(x, y)`, `claimed(x, y)`, `tick()` | |
@@ -134,6 +135,11 @@ it was recorded. Results do not change; without the flag nothing is ever replaye
 must not keep state in Lua variables or use random numbers. Reading `a.tick` / `arrows.tick()`, logging
 and errors are allowed, but that tick is then not replayed. One callback of a type without the flag, or
 any loaded mod's `on_tick` / `on_late` (except `on_tick(fn, id)` while no `id` is on the map), stops replay for the whole map.
+
+`watch = "back"` (2.7, Lua only): a promise that this type's `late` does nothing while the arrow is unlit and
+the cell behind it stays the same. `late` is then skipped on those ticks. It still runs when that cell
+differs from the tick before (type, rotation, flip, signal or extra), on the tick after that, while the
+arrow is lit or locked, and when the arrow is new or was turned. `tick` is not affected. The Update detector uses it.
 
 `arrows.memory()` (at load time) returns a store with `store.get(key)` and `store.set(key, value)`: keys
 and values are whole numbers, `nil` removes, `set` returns the value that was there. With
