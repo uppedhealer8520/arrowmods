@@ -574,7 +574,410 @@ static void bench(void) {
            dt / 1e6, per_tick_us, per_arrowtick_ns);
 }
 
+// AM_MAP=file: place a real map into M. The file is a flat list of six little-endian int32 per arrow
+// (x, y, type, rotation, flip, extra), made from a copy of a saved map by tests/map_cells.py.
+static int32_t (*map_cells)[6]; static size_t map_ncells;
+static size_t load_map(const char *file, int *hist) {
+    FILE *f = fopen(file, "rb"); if (!f) { printf("cannot open %s\n", file); return 0; }
+    fseek(f, 0, SEEK_END); long len = ftell(f); rewind(f);
+    map_cells = malloc(len + 1); map_ncells = fread(map_cells, 24, len / 24, f); fclose(f);
+    for (size_t i = 0; i < map_ncells; i++) {
+        int32_t *q = map_cells[i];
+        Cell c = { 1, (uint8_t)q[2], (uint8_t)q[3], (uint8_t)q[4], (uint16_t)q[5], 0 };
+        place(M, q[0], q[1], &c); hist[q[2] & 255]++;
+    }
+    return map_ncells;
+}
+static void press_buttons(void) {
+    for (size_t i = 0; i < map_ncells; i++) if (map_cells[i][2] == 21 || map_cells[i][2] == 24) g_add_in(M, map_cells[i][0], map_cells[i][1], 0);
+}
+// Checksum of every arrow (type, rotation, flip, extra, signal), independent of chunk order.
+static uint64_t map_hash(int *lit) {
+    uint8_t *mp = (uint8_t *)M, *ctrl = *(uint8_t **)(mp + MAP_CTRL); size_t mask = *(size_t *)(mp + MAP_MASK);
+    uint64_t sum = 0; int n = 0;
+    if (*(size_t *)(mp + MAP_ITEMS)) for (size_t i = 0; i <= mask; i++) {
+        if (ctrl[i] & 0x80) continue;
+        uint8_t *c = *(uint8_t **)(ctrl - (i + 1) * 16 + 8);
+        uint32_t cx = *(uint32_t *)(c + CH_CX), cy = *(uint32_t *)(c + CH_CY);
+        for (uint32_t idx = 0; idx < 256; idx++) {
+            uint8_t *r = c + CH_CELLS + idx * 12;
+            if (!r[R_TYPE]) continue;
+            uint64_t h = ((uint64_t)(cx * 65537u + cy) << 32) ^ (idx << 20) ^ ((uint32_t)r[R_TYPE] << 12) ^ ((r[R_ROT] & 3u) << 8) ^ ((r[R_FLIP] & 1u) << 10) ^ r[R_SIGNAL] ^ ((uint64_t)*(uint16_t *)r << 40);
+            h = (h ^ (h >> 30)) * 0xbf58476d1ce4e5b9ull; h = (h ^ (h >> 27)) * 0x94d049bb133111ebull; sum += h ^ (h >> 31);
+            n += r[R_SIGNAL] != 0;
+        }
+    }
+    if (lit) *lit = n;
+    return sum;
+}
+// AM_MAPBENCH=1: tick a real map (AM_MAP) for about AM_BENCH_MS milliseconds after a warm-up and
+// split the time between the game's tick and arrowmods.
+// AM_PROF=file (Linux): sample the call stack every CPU millisecond while the map bench is timed;
+// tests/prof.py turns the file into a per-function report.
+#ifndef _WIN32
+#include <errno.h>
+#include <execinfo.h>
+#include <signal.h>
+#include <sys/time.h>
+#define PROF_DEPTH 16
+static void *prof_s[20000][PROF_DEPTH]; static int prof_cnt;
+static void prof_hit(int sig) { (void)sig; int e = errno; if (prof_cnt < 20000) backtrace(prof_s[prof_cnt++], PROF_DEPTH); errno = e; }
+static void prof_run(int on) {
+    if (!getenv("AM_PROF")) return;
+    void *warm[4]; backtrace(warm, 4);          // loads the unwinder outside the signal handler
+    signal(SIGPROF, prof_hit);
+    struct itimerval it = { { 0, on ? 1000 : 0 }, { 0, on ? 1000 : 0 } }; setitimer(ITIMER_PROF, &it, NULL);
+    if (on) return;
+    FILE *f = fopen(getenv("AM_PROF"), "w"); if (!f) return;
+    for (int i = 0; i < prof_cnt; i++) {
+        for (int k = 2; k < PROF_DEPTH && prof_s[i][k]; k++) {   // 0, 1: the handler and the signal frame
+            Dl_info d; if (!dladdr(prof_s[i][k], &d)) continue;
+            fprintf(f, "%s+%lx ", strrchr(d.dli_fname, '/') ? strrchr(d.dli_fname, '/') + 1 : d.dli_fname, (long)((char *)prof_s[i][k] - (char *)d.dli_fbase));
+        }
+        fputc('\n', f);
+    }
+    fclose(f);
+}
+#else
+static void prof_run(int on) { (void)on; }
+#endif
+// AM_TRACE=n: instead of timing, print the map's checksum after each of n ticks (buttons are pressed
+// every 50 ticks). Two builds that behave the same print the same lines.
+// AM_EDITS=n: also change the map about every n ticks, the same way in every run: place, remove, turn,
+// mirror or relabel an arrow, click one, or put one back. Loop replay must notice each of them.
+static uint32_t me_seed = 12345;
+static uint32_t me_rand(uint32_t n) { me_seed = me_seed * 1664525u + 1013904223u; return (me_seed >> 12) % n; }
+// AM_EDIT_LOCKS=1: every other edit is about locks instead. It puts a lock behind a random arrow with a
+// source (type 2) feeding it, or takes such a source away or puts it back, so locks last many ticks.
+static void lock_edit(void) {
+    static int32_t src[256][3]; static uint32_t n;   // x, y, rotation of the sources
+    static const int D[4][2] = { {0,-1},{1,0},{0,1},{-1,0} };
+    int id = am_type_lookup("lock:lock");
+    if (n && (n == 256 || me_rand(2))) {
+        int32_t *q = src[me_rand(n)]; uint8_t *r = rec_at(M, q[0], q[1]);
+        if (r && r[R_TYPE] == 2) g_remove(M, q[0], q[1], 0); else if (!r || !r[R_TYPE]) put(q[0], q[1], 2, q[2]);
+        return;
+    }
+    int32_t *c = map_cells[me_rand((uint32_t)map_ncells)], d = (int32_t)me_rand(4), x = c[0] - D[d][0], y = c[1] - D[d][1];
+    put(x, y, id, d); put(x - D[d][0], y - D[d][1], 2, d);
+    src[n][0] = x - D[d][0]; src[n][1] = y - D[d][1]; src[n++][2] = d;
+}
+static void map_edit(void) {
+    if (getenv("AM_EDIT_LOCKS") && me_rand(2)) { lock_edit(); return; }
+    int32_t *q = map_cells[me_rand((uint32_t)map_ncells)], x = q[0] + (int32_t)me_rand(3) - 1, y = q[1] + (int32_t)me_rand(3) - 1;
+    uint8_t *r = rec_at(M, x, y); int there = r && r[R_TYPE];
+    static const uint8_t T[] = { 1, 2, 5, 8, 32, 36, 37, 38, 39, 40, 41 };
+    switch (me_rand(7)) {
+    case 0: if (!there) put(x, y, T[me_rand(sizeof T)], me_rand(4)); break;
+    case 1: if (there) g_remove(M, x, y, 0); break;
+    case 2: if (there) g_set_rot(M, x, y, me_rand(4), 0); break;
+    case 3: if (there) g_set_flip(M, x, y, me_rand(2), 0); break;
+    case 4: if (there) g_set_sig(M, x, y, me_rand(2)); break;
+    default: if (there) g_add_in(M, x, y, 0); break;
+    }
+}
+// AM_PLAYER=1 (Linux addresses only): what a player does, on top of AM_EDITS: undo and redo an edit, paste
+// a block, restart (N), step back over a few ticks, and put arrows out or light them by hand.
+#ifndef _WIN32
+static uint64_t cell_cfg(int32_t x, int32_t y) { return ((uint64_t (*)(void *, uint64_t))(base + 0x4879310))(M, (uint64_t)(uint32_t)y << 32 | (uint32_t)x); }
+static void cell_cfg_set(int32_t x, int32_t y, uint64_t v) { ((void (*)(void *, uint64_t, uint64_t))(base + FN[F_CELLCFG].va))(M, (uint64_t)(uint32_t)y << 32 | (uint32_t)x, v); }
+static int back_asked, back_done;
+static void player(void) {
+    static struct { int32_t x, y; uint64_t v; } undo[64]; static int nu;
+    int32_t *q = map_cells[me_rand((uint32_t)map_ncells)], x = q[0] + (int32_t)me_rand(3) - 1, y = q[1] + (int32_t)me_rand(3) - 1;
+    uint8_t *r = rec_at(M, x, y); int there = r && r[R_TYPE];
+    static int only = -1; if (only < 0) only = getenv("AM_PLAYER_ONLY") ? atoi(getenv("AM_PLAYER_ONLY")) : 99;
+    switch (only < 99 ? (uint32_t)only : me_rand(12)) {
+    case 0: case 1:                                            // an edit that can be undone
+        if (nu == 64 || !there) break;
+        undo[nu].x = x; undo[nu].y = y; undo[nu++].v = cell_cfg(x, y);
+        if (me_rand(2)) g_set_rot(M, x, y, me_rand(4), 0); else g_remove(M, x, y, 0);
+        break;
+    case 2: case 3: case 4:                                    // undo; swapping the values makes the next one a redo
+        if (nu) { int i = (int)me_rand(nu); uint64_t now = cell_cfg(undo[i].x, undo[i].y); cell_cfg_set(undo[i].x, undo[i].y, undo[i].v); undo[i].v = now; if (me_rand(2)) undo[i] = undo[--nu]; }
+        break;
+    case 5: case 6: {                                          // paste a block copied from elsewhere
+        int32_t *f = map_cells[me_rand((uint32_t)map_ncells)]; int w = 2 + (int)me_rand(9), h = 2 + (int)me_rand(9);
+        for (int j = 0; j < h; j++) for (int i = 0; i < w; i++) { memo_reset(); Cell c = read_cell(M, f[0] + i, f[1] + j); if (c.present) { c.sig = 0; place(M, x + i, y + j, &c); } }
+        break;
+    }
+    case 7: if (!me_rand(4)) ((void (*)(void *))(base + 0x487ddf0))(M); break;
+    case 8: {
+        uint64_t snap[16] = {0}; ((void (*)(void *, void *))(base + 0x4876990))(snap, M);
+        for (int i = (int)me_rand(3); i > 0; i--) step();
+        if (me_rand(2)) ((void (*)(void *, void *))(base + 0x4876990))((uint64_t[16]){0}, M);
+        back_asked++; back_done += ((int (*)(void *, void *))(base + FN[F_SNAPSHOT].va))(M, snap) & 1;
+        break;
+    }
+    default:                                                   // a handful of cells put out or lit
+        for (int k = 0; k < 12; k++) { int32_t *c = map_cells[me_rand((uint32_t)map_ncells)]; memo_reset(); if (type_at(M, c[0], c[1])) { int v = me_rand(3) ? 0 : 5; if (getenv("AM_DUMP")) fprintf(stderr, "set (%d,%d) %d was %d\n", c[0], c[1], v, rec_at(M, c[0], c[1])[4]); g_set_sig(M, c[0], c[1], v); } }
+    }
+}
+#else
+static void player(void) {}
+static int back_asked, back_done;
+#endif
+// What would be drawn again this frame: the chunks queued since the last call, which empties the queue.
+static uint64_t redraw_hash(void) {
+    uint8_t *mp = (uint8_t *)M, *ctrl = *(uint8_t **)(mp + MAP_CTRL); size_t mask = *(size_t *)(mp + MAP_MASK); uint64_t sum = 0;
+    if (*(size_t *)(mp + MAP_ITEMS)) for (size_t i = 0; i <= mask; i++) {
+        if (ctrl[i] & 0x80) continue;
+        uint8_t *c = *(uint8_t **)(ctrl - (i + 1) * 16 + 8); uint64_t at = (uint64_t)*(uint32_t *)(c + CH_CX) << 32 | *(uint32_t *)(c + CH_CY);
+        if (c[CF_REDRAW]) sum += mix64(at * 3 + (c[CF_INDRAW] != 0));
+        if (c[CF_INDRAW]) F64(c, 0)--;                         // the queue's reference
+        c[CF_REDRAW] = c[CF_INDRAW] = 0;
+    }
+    F64(mp, MF_REDRAW + 16) = 0;
+    return sum;
+}
+static void maptrace(int n) {
+    int acts = getenv("AM_PLAYER") != NULL, frame = getenv("AM_FRAME") ? atoi(getenv("AM_FRAME")) : 0;
+    int hist[256] = {0}, lit, edits = getenv("AM_EDITS") ? atoi(getenv("AM_EDITS")) : 0, next = edits;
+    if (getenv("AM_SEED")) me_seed = (uint32_t)atoi(getenv("AM_SEED"));
+    for (int i = 0; i < 3; i++) step();
+    load_map(getenv("AM_MAP"), hist);
+    for (int t = 0; t < n; t++) {
+        if (t % 50 == 1) press_buttons();
+        if (edits && t == next) { map_edit(); next = t + 1 + (int)me_rand(3 * edits) / (me_rand(4) ? 1 : 8); }
+        if (acts && !me_rand(6)) player();
+        if (frame && t % frame == 0) printf("tdraw %016llx\n", (unsigned long long)redraw_hash());
+        step();
+        if (getenv("AM_DUMP") && t >= atoi(getenv("AM_DUMP")) && t <= atoi(getenv("AM_DUMP")) + 1)   // where two runs differ: diff their stderr
+            for (size_t i = 0; i < map_ncells; i++) { uint8_t *r = rec_at(M, map_cells[i][0], map_cells[i][1]); int k = (map_cells[i][1] & 15) * 16 + (map_cells[i][0] & 15); uint8_t *c = r ? r - CH_CELLS - k * 12 : NULL;
+                if (r) fprintf(stderr, "t%d (%d,%d) type %d rot %d flip %d signal %d in %d sent %d\n", t, map_cells[i][0], map_cells[i][1], r[2], r[3], r[8], r[4], c[CF_COUNT + k], F16(c, CF_SEND_P + k * 2) != 0xffff); }
+        uint64_t h = map_hash(&lit); printf("t%d %016llx lit %d\n", t, (unsigned long long)h, lit);
+        if (rec_changes) printf("tundo %016llx\n", (unsigned long long)rec_hash);
+    }
+    printf("replayed %llu of %d ticks, fast edits %llu, left to the game %llu, steps back %d of %d, recorded changes %llu, late calls skipped %llu\n", (unsigned long long)rp_total, n,
+            (unsigned long long)fast_done, (unsigned long long)fast_slow, back_done, back_asked, (unsigned long long)rec_changes, (unsigned long long)watch_skips);
+}
+// AM_SIGDUMP=file (may be a pipe): tick AM_MAP AM_TRACE times and write what changed, for comparing with
+// another engine. Per tick: number of buttons pressed before it, their indexes (+ 1<<30: held, not clicked), number of arrows whose
+// signal changed, then index and signal of each (all int32; indexes count arrows in the map file).
+// Buttons: all at tick 3 and every 50 ticks after, and one in 8 at random every 7 ticks.
+static void sigdump(int n) {
+    int hist[256] = {0};
+    for (int i = 0; i < 3; i++) step();
+    load_map(getenv("AM_MAP"), hist);
+    FILE *f = fopen(getenv("AM_SIGDUMP"), "wb"); if (!f) return;
+    uint8_t **r = malloc((map_ncells + 1) * sizeof *r), *was = calloc(map_ncells + 1, 1);
+    int32_t *out = malloc((map_ncells * 3 + 2) * sizeof *out);
+    for (size_t i = 0; i < map_ncells; i++) r[i] = rec_at(M, map_cells[i][0], map_cells[i][1]);   // nothing is edited: they stay valid
+    for (int t = 0; t < n; t++) {
+        int32_t k = 1, np = 0, nc = 0;
+        if (t % 50 == 3 || t % 7 == 5) for (size_t i = 0; i < map_ncells; i++) {
+            if ((map_cells[i][2] != 21 && map_cells[i][2] != 24) || (t % 50 != 3 && me_rand(8))) continue;
+            int hold = map_cells[i][2] == 24 && me_rand(2);   // held down: gets a signal; clicked: lights at once
+            if (hold) g_add_in(M, map_cells[i][0], map_cells[i][1], 0); else g_set_sig(M, map_cells[i][0], map_cells[i][1], 5);
+            out[k++] = (int32_t)i | hold << 30; np++;
+        }
+        out[0] = np; int32_t at = k++;
+        step();
+        for (size_t i = 0; i < map_ncells; i++) if (r[i][R_SIGNAL] != was[i]) { was[i] = r[i][R_SIGNAL]; out[k++] = (int32_t)i; out[k++] = was[i]; nc++; }
+        out[at] = nc;
+        if (fwrite(out, 4, (size_t)k, f) != (size_t)k) break;
+    }
+    fclose(f);
+}
+// AM_LOCK=1: the lock mod (modpack/lock) with every game arrow type and with mod arrows.
+static int lk_id;
+static int sig_at(int x, int y) { uint8_t *r = rec_at(M, x, y); return r && r[R_TYPE] ? r[R_SIGNAL] : -1; }
+static void trace_cell(const char *what, int x, int y, int n, int lx, int ly, int from, int to, int px, int py, int pf, int pt) {
+    printf("  %s:", what);                        // lock (lx,ly) powered in from..to, (px,py) fed in pf..pt
+    for (int t = 0; t < n; t++) {
+        if (t >= from && t <= to) g_add_in(M, lx, ly, 0);
+        if (t >= pf && t <= pt) g_add_in(M, px, py, 0);
+        step(); printf(" %d/%d", sig_at(x, y), sig_at(x + 1, y));
+    }
+    printf("\n");
+}
+// a lock (from below) and a blocker (from above) on the same cell: X at (0,y) sends right into a plain
+// arrow. Each input is powered in its from..to ticks; printed as X/plain arrow, lock, blocker
+static void lock_vs_blocker(int y, const char *what, int k0, int k1, int b0, int b1, int x0, int x1) {
+    put(0, y, T_NORMAL, 1); put(1, y, T_NORMAL, 1); put(0, y + 1, lk_id, 0); put(0, y - 1, 3, 2);
+    for (int i = 0; i < 3; i++) step();
+    printf("== %s\n  X:", what);
+    for (int t = 0; t < 12; t++) {
+        if (t >= k0 && t <= k1) g_add_in(M, 0, y + 1, 0);
+        if (t >= b0 && t <= b1) g_add_in(M, 0, y - 1, 0);
+        if (t >= x0 && t <= x1) g_add_in(M, 0, y, 0);
+        step(); printf(" %d/%d%s%s", sig_at(0, y), sig_at(1, y), sig_at(0, y + 1) ? "L" : "-", sig_at(0, y - 1) ? "B" : "-");
+    }
+    printf("\n");
+}
+static void locktest(void) {
+    lk_id = am_type_lookup("lock:lock");
+    printf("lock found: %d\n", lk_id != 0);
+    for (int i = 0; i < 3; i++) step();
+    // every game type at (0,y), facing right, with the lock on a side the type does not send to (an arrow
+    // that feeds its own lock keeps it on). Shown as signal / signal of the plain arrow in front
+    static const int SIDE[4][2] = { {0,1},{-1,0},{0,-1},{1,0} };
+    for (int t = 1; t < AM_FIRST_MOD; t++) {
+        if (t == T_SCRIPT || t == T_PROJECTILE || t == T_MESSAGE || t == T_FLASH || t == 20) continue;   // 20 is random
+        int y = t * 6, k = 0;
+        for (; k < 3; k++) {
+            int into = 0;
+            for (int c = 0; c < 12; c++) if (send_tab[t].to[2] >> c & 1 && CODE_OFF[c][0] == SIDE[k][0] && CODE_OFF[c][1] == SIDE[k][1]) into = 1;
+            if (!into) break;
+        }
+        int lx = SIDE[k][0], ly = y + SIDE[k][1];
+        put(0, y, t, 1); put(lx, ly, lk_id, k); put(100, y, t, 1);
+        if (k < 3) put(1, y, T_NORMAL, 1);
+        put(101, y, T_NORMAL, 1);
+        for (int i = 0; i < 4; i++) step();
+        printf("== type %d, lock on side %d\n", t, k);
+        trace_cell("unlocked, fed 2-4        ", 100, y, 12, 0, 0, 1, 0, 100, y, 2, 4);
+        trace_cell("unlocked, fed 0-3        ", 100, y, 14, 0, 0, 1, 0, 100, y, 0, 3);
+        trace_cell("locked 0-8, fed 2-4      ", 0, y, 12, lx, ly, 0, 8, 0, y, 2, 4);
+        trace_cell("fed 0-3, locked 2-8      ", 0, y, 14, lx, ly, 2, 8, 0, y, 0, 3);
+        trace_cell("fed 1, locked 1-6        ", 0, y, 14, lx, ly, 1, 6, 0, y, 1, 1);
+    }
+    // mod arrows: P acts on X at (1,y); X is locked from below while P is powered, then released
+    static const struct { const char *n; int p; } A[] = { {"rotator", T_ROTATOR}, {"mirror", T_MIRROR}, {"swap", T_SWAP}, {"piston", T_PISTON} };
+    for (int k = 0; k < 4; k++) {
+        int y = 400 + k * 6;
+        put(0, y, A[k].p, 1); put(1, y, T_NORMAL, 0); put(1, y + 1, lk_id, 0);
+        for (int i = 0; i < 3; i++) step();
+        printf("== %s against a locked arrow (locked ticks 1-5)\n", A[k].n);
+        const int c[][2] = { {-1,y},{0,y},{1,y},{2,y},{1,y+1} };
+        for (int t = 0; t < 9; t++) { if (t < 5) g_add_in(M, 1, y + 1, 0); if (t >= 2 && t <= 6) g_add_in(M, 0, y, 0); step(); show(t, c, 5); }
+    }
+    // a locked mod arrow keeps the power it had: a lit rotator keeps turning, an unlit one does nothing
+    for (int lit = 0; lit < 2; lit++) {
+        int y = 440 + lit * 6;
+        put(0, y, T_ROTATOR, 1); put(1, y, T_NORMAL, 0); put(0, y + 1, lk_id, 0);
+        for (int i = 0; i < 3; i++) step();
+        printf("== rotator locked while %s\n", lit ? "lit" : "unlit");
+        const int c[][2] = { {0,y},{1,y},{0,y+1} };
+        for (int t = 0; t < 9; t++) { if (t >= 1 && t <= 4) g_add_in(M, 0, y + 1, 0); if (lit ? t == 1 || t == 2 : t == 3) g_add_in(M, 0, y, 0); step(); show(t, c, 3); }
+    }
+    // two locks facing each other, one powered; and an empty cell in front of a lock
+    put(0, 460, lk_id, 1); put(1, 460, lk_id, 3); put(0, 466, lk_id, 1);
+    for (int i = 0; i < 3; i++) step();
+    { const int c[][2] = { {0,460},{1,460},{0,466},{1,466} }; printf("== locks facing each other; lock on an empty cell\n");
+      for (int t = 0; t < 7; t++) { if (t == 1 || t == 2) { g_add_in(M, 0, 460, 0); g_add_in(M, 0, 466, 0); } if (t == 3) g_add_in(M, 1, 460, 0); step(); show(t, c, 4); } }
+    lock_vs_blocker(480, "lit, locked, then blocked: stays lit until the lock ends", 1, 7, 4, 7, 0, 1);
+    lock_vs_blocker(488, "blocked, then locked: stays off though fed, also when only the blocker ends", 3, 8, 0, 5, 1, 9);
+    lock_vs_blocker(496, "lit and locked, released while still blocked: goes off", 1, 4, 3, 10, 0, 10);
+    // the blocker faces the Lock itself: the Lock goes out and X is released
+    put(0, 504, T_NORMAL, 1); put(1, 504, T_NORMAL, 1); put(0, 505, lk_id, 0); put(1, 505, 3, 3);
+    // a locked Blocker: lit, it goes on blocking without power; unlit, power does not make it block
+    for (int i = 0; i < 2; i++) { int y = 512 + i * 8; put(0, y, T_NORMAL, 1); put(0, y - 1, 3, 2); put(-1, y - 1, lk_id, 1); }
+    for (int i = 0; i < 3; i++) step();
+    { const int c[][2] = { {0,504},{1,504},{0,505},{1,505} }; printf("== a blocker on the Lock itself (ticks 4-8) releases what it locked\n");
+      for (int t = 0; t < 12; t++) { if (t < 2) g_add_in(M, 0, 504, 0); if (t >= 1 && t <= 9) g_add_in(M, 0, 505, 0); if (t >= 4 && t <= 8) g_add_in(M, 1, 505, 0); step(); show(t, c, 4); } }
+    for (int i = 0; i < 2; i++) {
+        int y = 512 + i * 8; const int c[][2] = { {0,y},{0,y-1},{-1,y-1} };
+        printf("== a Blocker locked while %s (lock powered 1-5), the arrow it faces is always fed\n", i ? "unlit" : "lit");
+        for (int t = 0; t < 10; t++) { g_add_in(M, 0, y, 0); if (t >= 1 && t <= 5) g_add_in(M, -1, y - 1, 0); if (i ? t >= 3 && t <= 4 : t <= 1) g_add_in(M, 0, y - 1, 0); step(); show(t, c, 3); }
+    }
+}
+// AM_REPLAY=1: twelve small machines that loop (a signal going round four arrows, watched by detectors
+// that drive a rotator, a swap and a sender -> receiver -> mirror), traced for 1500 ticks with edits.
+// tests/run.sh runs it with loop replay on and off: both must print the same.
+static void replaytest(void) {
+    static const int U[][4] = { {0,0,1,1},{1,0,1,2},{1,1,1,3},{0,1,1,0}, {2,0,T_DETECTOR,1},{3,0,T_ROTATOR,1},{4,0,1,0},{5,0,T_DETECTOR,1},
+        {6,0,T_SENDER,1},{9,0,T_RECEIVER,1},{10,0,T_MIRROR,1},{11,0,1,1}, {0,2,T_DETECTOR,2},{0,3,T_SWAP,1},{1,3,1,0},{-1,3,2,2} };
+    enum { NU = sizeof U / sizeof *U };
+    // four more: an XNOR gate feeding itself round a ring, a rotator, and a lock on the arrow it turns
+    int xnor = am_type_lookup("notgates:xnor"), lock = am_type_lookup("lock:lock");
+    const int V[][4] = { {0,0,xnor,1},{1,0,1,2},{1,1,1,3},{0,1,1,0}, {2,0,T_DETECTOR,1},{3,0,T_ROTATOR,1},{4,0,1,0}, {2,1,T_DETECTOR,1},{3,1,1,1},{4,1,lock,0} };
+    enum { NV = sizeof V / sizeof *V };
+    int hard = atoi(getenv("AM_REPLAY")) > 1, restored = 0, asked = 0;
+    for (int i = 0; i < 3; i++) step();
+    map_cells = malloc((12 * NU + 4 * NV) * sizeof *map_cells);
+    for (int u = 0; u < 12; u++) for (int k = 0; k < NU; k++) {
+        int x = (u % 4) * 15 - 20 + U[k][0], y = (u / 4) * 7 - 9 + U[k][1];
+        put(x, y, U[k][2], U[k][3]);
+        int32_t *q = map_cells[map_ncells++]; q[0] = x; q[1] = y; q[2] = U[k][2];
+    }
+    if (xnor && lock) for (int u = 0; u < 4; u++) for (int k = 0; k < NV; k++) {
+        int x = u * 15 - 20 + V[k][0], y = 20 + V[k][1];
+        put(x, y, V[k][2], V[k][3]);
+        int32_t *q = map_cells[map_ncells++]; q[0] = x; q[1] = y; q[2] = V[k][2];
+    }
+    for (int i = 0; i < 3; i++) step();
+    for (int u = 0; u < 12; u++) g_add_in(M, map_cells[u * NU][0], map_cells[u * NU][1], 0);
+    int next = 300;
+    int T = hard ? 4000 : 1500;
+    for (int t = 0; t < T; t++) {
+        if (t == next) { map_edit(); next += 1 + (int)me_rand(me_rand(3) ? 150 : 4); }
+#ifndef _WIN32
+        // hard (Linux addresses only): restart (N), a step back, saving, and a second map ticking meanwhile
+        if (hard && t % 160 == 159) switch (t / 160 % 4) {
+        case 0: ((void (*)(void *))(base + 0x487ddf0))(M); break;
+        case 1: {
+            uint64_t snap[16] = {0}; ((void (*)(void *, void *))(base + 0x4876990))(snap, M);
+            for (int i = 0; i < (t / 640 % 2 ? 0 : 3); i++) step();
+            asked++; restored += ((int (*)(void *, void *))(base + FN[F_SNAPSHOT].va))(M, snap) & 1; break;
+        }
+        case 2: {
+            static uint8_t ent[4096][16], out[1 << 16]; memset(out, 0, sizeof out); uint32_t cnt = 0; VecU8 enc = {0};
+            ((build_save_fn)(base + VA_BUILD_SAVE))(out, ent, collect_chunks(M, ent, 4096), NULL, NULL, NULL, &cnt, (void *)(base + VA_IS_SAVEABLE));
+            ((encode_save_fn)(base + VA_ENCODE_SAVE))(&enc, out);
+            uint64_t h = 1; for (size_t i = 0; i < enc.len; i++) h = (h ^ enc.ptr[i]) * 0x100000001b3ull;
+            printf("tsave %zu %016llx\n", enc.len, (unsigned long long)h); break;
+        }
+        case 3: {
+            void *was = M; M = calloc(1, 1 << 20); ((map_new_fn)(base + VA_MAP_NEW))(M);
+            for (int k = 0; k < NU; k++) put(U[k][0], U[k][1], U[k][2], U[k][3]);
+            for (int i = 0; i < 40; i++) { if (i == 3) g_add_in(M, 0, 0, 0); step(); if (i > 20) { void *o = M; M = was; step(); M = o; } }
+            printf("tmap %016llx\n", (unsigned long long)map_hash(NULL)); M = was; break;
+        }
+        }
+#endif
+        step(); printf("t%d %016llx\n", t, (unsigned long long)map_hash(NULL));
+    }
+    if (hard) printf("step back: %d of %d restored\n", restored, asked);
+    printf("replayed %llu\n", (unsigned long long)rp_total);
+}
+static uint64_t mb_game;
+static fn6 mb_orig;
+static void *mb_ut(void *a, void *b, void *c, void *d, void *e, void *f) {
+    uint64_t t = now_ns(); void *r = mb_orig(a, b, c, d, e, f); mb_game += now_ns() - t; return r;
+}
+static void *time_step(void *a, void *b, void *c, void *d, void *e, void *f) { (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; step(); return NULL; }
+static void mapbench(void) {
+    if (getenv("AM_TIME")) {                       // the timing log: the harness's step in place of the game's, for 6 seconds
+        int h[256] = {0}; load_map(getenv("AM_MAP"), h); tm_orig[TM_STEP] = time_step;
+        for (uint64_t t0 = now_ns(); now_ns() - t0 < 5500000000ull;) tm_step(0, 0, 0, 0, 0, 0);
+        return;
+    }
+    if (getenv("AM_SIGDUMP")) { sigdump(atoi(getenv("AM_TRACE"))); return; }
+    if (getenv("AM_TRACE")) { maptrace(atoi(getenv("AM_TRACE"))); return; }
+    int hist[256] = {0};
+    for (int i = 0; i < 3; i++) step();
+    size_t cells = load_map(getenv("AM_MAP"), hist);
+    int warm = getenv("AM_WARM") ? atoi(getenv("AM_WARM")) : 100, ms = getenv("AM_BENCH_MS") ? atoi(getenv("AM_BENCH_MS")) : 1500, mods = 0, lit = 0;
+    for (int t = 36; t < 256; t++) if (managed(t)) mods += hist[t];
+    step(); press_buttons();
+    for (int i = 0; i < warm; i++) step();
+    mb_orig = orig_ut[0]; orig_ut[0] = mb_ut;
+    prof_run(1);
+    uint64_t t0 = now_ns(), n = 0;
+    while (now_ns() - t0 < (uint64_t)ms * 1000000ull || n < 20) { step(); n++; }
+    double us = (now_ns() - t0) / 1e3 / n, game = mb_game / 1e3 / n;
+    prof_run(0);
+    map_hash(&lit);
+    printf("cells %zu mod %d lit %d | tick %.1f us: game %.1f (%.0f%%) mods %.1f | %.0f TPS\n", cells, mods, lit, us, game, 100 * game / us, us - game, 1e6 / us);
+    printf("fast edits %llu, left to the game %llu, recorded changes %llu, ticks replayed %llu\n", (unsigned long long)fast_done, (unsigned long long)fast_slow, (unsigned long long)rec_changes, (unsigned long long)rp_total);
+    printf("types:"); for (int t = 1; t < 256; t++) if (hist[t] && (t > 34 || (t >= 22 && t <= 33))) printf(" %d:%d", t, hist[t]); printf("\n");
+}
+
+#ifndef _WIN32
+static void fmtcheck(void) {   // AM_FMT=1: save a few known arrows, to check a map file parser
+    for (int i = 0; i < 3; i++) step();
+    put(3, 5, 1, 1); put(-2, 9, 7, 2); g_set_flip(M, -2, 9, 1, 0); put(-20, -33, 28, 3); g_set_extra(M, -20, -33, 9, 0);
+    VecU8 e = save_reload(0); FILE *f = fopen("fmt.bin", "wb"); fwrite(e.ptr, 1, e.len, f); fclose(f);
+}
+#endif
 static void extra(void) {
+#ifndef _WIN32
+    if (getenv("AM_FMT")) { fmtcheck(); return; }
+#endif
+    if (getenv("AM_MAPBENCH")) { mapbench(); return; }
+    if (getenv("AM_REPLAY")) { replaytest(); return; }
+    if (getenv("AM_LOCK")) { locktest(); return; }
     if (getenv("AM_BENCH")) { bench(); return; }
     if (getenv("AM_NAMES")) { names(); return; }
     if (getenv("AM_MENU")) { menu(); return; }

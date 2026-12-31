@@ -86,11 +86,13 @@ Load time (top level of the mod only):
 
 | Call | What it does |
 | --- | --- |
-| `define{ key, type, name, when, desc, sprite, rules, glow, toolbar, tick_powered, tick, late }` | define or take over a type, returns its ID. `key` for a new type, `type` for 1..43 |
+| `define{ key, type, name, when, desc, sprite, rules, glow, toolbar, tick_powered, replay, watch, tick, late }` | define or take over a type, returns its ID. `key` for a new type, `type` for 1..43 |
 | `rules(id, { colour, targets })`, `rules(id, nil)` | send rules, for any type 1..5163 |
 | `sprite(id, "file.png")` | sprite, for any type 1..5163 |
 | `toolbar{ ids... }` | add a toolbar row |
 | `on_tick(fn)`, `on_late(fn)` | global callbacks for phases 3 and 5 |
+| `on_tick(fn, id)` | Lua only (2.7): the same, but only on ticks where the map has an arrow of mod type `id` |
+| `memory()`, `memory("next")` | Lua only (2.7): a store `{ get, set }` for `replay` types, see below |
 | `type("mod:key")` | ID of another mod's type |
 
 During a callback (`tick`, `late`, `on_tick`, `on_late`):
@@ -98,9 +100,11 @@ During a callback (`tick`, `late`, `on_tick`, `on_late`):
 | Call | Returns |
 | --- | --- |
 | `get(x, y)` | nil, or `{ type, rot, flip, signal, extra }` |
+| `cell(x, y)` | Lua only (2.7): the same as `get`, but as five values `type, rot, flip, signal, extra` (one nil when empty). Quicker, as no table is made |
 | `blocked(x, y)` | the cell is blocked by an active blocker (the game's own check) |
 | `will_receive(x, y)` | a signal reaches (x, y) next tick |
 | `in_bounds(x, y)`, `claimed(x, y)`, `tick()` | |
+| `lock(x, y)`, `locked(x, y)` | Lua only (2.7): lock a cell for the next tick; is it locked in this one |
 | `set(x, y, type, rot, flip, extra)`, `remove(x, y)` | bool |
 | `move(x1, y1, x2, y2)`, `swap(x1, y1, x2, y2)` | bool |
 | `rotate(x, y, rot)`, `flip(x, y, flip)` | bool |
@@ -124,7 +128,36 @@ the common type that does nothing while unpowered (`if not a.powered then return
 with many idle arrows of the type it skips the per-arrow call entirely. It does not change `late`.
 Native plugins: `AmTypeDesc.tick_powered` (C++ SDK: `Type::tickPowered`).
 
-The arrow `a` passed to `tick` / `late`: `x, y, type, rot, flip, extra, signal, powered, hit, inputs, tick`,
+`replay` (2.7, default false, Lua only): a promise that what this type's callbacks do depends only on the
+map, the arrow `a` and `arrows.memory`. When a machine loops, arrowmods then repeats the recorded edits
+of a tick instead of calling them, after checking on every tick that all they read is the same as when
+it was recorded. Results do not change; without the flag nothing is ever replayed. A type with `replay`
+must not keep state in Lua variables or use random numbers. Reading `a.tick` / `arrows.tick()`, logging
+and errors are allowed, but that tick is then not replayed. One callback of a type without the flag, or
+any loaded mod's `on_tick` / `on_late` (except `on_tick(fn, id)` while no `id` is on the map), stops replay for the whole map.
+
+`watch = "back"` (2.7, Lua only): a promise that this type's `late` does nothing while the arrow is unlit and
+the cell behind it stays the same. `late` is then skipped on those ticks. It still runs when that cell
+differs from the tick before (type, rotation, flip, signal or extra), on the tick after that, while the
+arrow is lit or locked, and when the arrow is new or was turned. `tick` is not affected. The Update detector uses it.
+
+`arrows.memory()` (at load time) returns a store with `store.get(key)` and `store.set(key, value)`: keys
+and values are whole numbers, `nil` removes, `set` returns the value that was there. With
+`arrows.memory("next")` a value can only be read during the tick after the one that set it. Both are
+for callbacks only, and like Lua variables they are not saved with the map.
+
+`arrows.lock(x, y)` (2.7) locks a cell for the next tick, the same delay as a signal; call it every tick to
+hold it. While a cell is locked its arrow keeps its signal, a mod arrow keeps its power (`a.powered`,
+`a.inputs`), and every edit of the cell by a mod is refused (the call returns false), whichever mod runs
+first. Callbacks still run: a type that sets its own glow or sends by hand should check `a.locked` and
+carry on with what it was doing. Players can still edit the cell.
+
+Replay is off with an `arrowmods.noreplay` file next to the library or the env var `ARROWMODS_NOREPLAY`.
+
+Fast edits (turns, mirrors and swaps without the game wiring whole chunks again) are off with an
+`arrowmods.nofast` file next to the library or the env var `ARROWMODS_FAST=0`. Mods need no changes.
+
+The arrow `a` passed to `tick` / `late`: `x, y, type, rot, flip, extra, signal, powered, hit, inputs, tick`, `locked` (Lua, 2.7),
 `a:front(d)`, `a:back(d)`. JS uses camelCase (`willReceive`, `inBounds`, `onTick`, `onLate`).
 
 ## Send rules
