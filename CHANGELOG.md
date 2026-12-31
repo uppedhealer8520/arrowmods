@@ -12,9 +12,9 @@
     it, so having it installed does not stop replay on maps without spreaders.
   - Replace the `greenarrows`, `notgates` and `spreader` folders together with the DLL: the new ones
     need 2.7.
-- Fast edits, **off by default**: when a mod turns, mirrors or swaps arrows, the game wires the whole
-  16x16 chunk and those sending into it again. With an empty file called `arrowmods.fast` next to the
-  DLL, arrowmods changes just that arrow instead. Tests give the same map after every tick. A map with
+- Fast edits: when a mod turns, mirrors or swaps arrows, the game wires the whole 16x16 chunk and those
+  sending into it again. Now arrowmods changes just that arrow instead. Turn it off with a file called
+  `arrowmods.nofast` next to the DLL. Tests give the same map after every tick. A map with
   about 1,180 such edits per tick goes from 1,150 to 4,100 ticks per second while it loops, and from 565
   to 900 when it doesn't. Edits next to special arrows (delay, detector, pistons...) still go through the game.
 - `arrows.lock(x, y)`: a mod can freeze a cell. Its arrow keeps its signal and no mod can change it.

@@ -2686,13 +2686,13 @@ static void read_replay_setting(void) {
     if (rp.off) logf_("loop replay is off\n");
 }
 
-// Fast edits (am_fast.h) are on with env var ARROWMODS_FAST=1 or an arrowmods.fast file next to the
-// library, and off with full tracing (which logs the edits the game makes).
+// Fast edits (am_fast.h) are off with env var ARROWMODS_FAST=0, an arrowmods.nofast file next to the
+// library, or full tracing (which logs the edits the game makes).
 static void read_fast_setting(void) {
-    char f[4200]; snprintf(f, sizeof f, "%s%carrowmods.fast", libdir, PATHSEP);
+    char f[4200]; snprintf(f, sizeof f, "%s%carrowmods.nofast", libdir, PATHSEP);
     const char *e = getenv("ARROWMODS_FAST");
-    fast_on = (e ? strcmp(e, "0") != 0 : is_file(f)) && debug < 2;
-    if (fast_on) logf_("fast edits are on\n");
+    fast_on = (e ? strcmp(e, "0") != 0 : !is_file(f)) && debug < 2;
+    if (!fast_on) logf_("fast edits are off\n");
 }
 
 // Common start-up once base and libdir are known: verify the build, load mods, hook.

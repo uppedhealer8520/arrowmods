@@ -1,4 +1,4 @@
-// am_fast.h - fast edits (included by arrowmods.c). Off unless switched on, see read_fast_setting.
+// am_fast.h - fast edits (included by arrowmods.c). On unless switched off, see read_fast_setting.
 //
 // When a mod turns an arrow, the game's setter marks the whole 16x16 chunk, and its next tick wires that
 // chunk and every neighbour sending into it again. A map full of movers does that everywhere on every

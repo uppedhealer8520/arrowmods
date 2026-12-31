@@ -111,7 +111,7 @@ for ut in 0 1 2; do
     done; wait
     replay_ok "replay hard, tick $ut" "$WORK/rph${ut}on.txt" "$WORK/rph${ut}off.txt" 4000
 done
-# fast: fast edits (arrowmods.fast) off and on must give the same map after every tick and redraw the same
+# fast: fast edits off and on must give the same map after every tick and redraw the same
 # chunks, with a player clicking, undoing, pasting, restarting and stepping back in between
 fast_ok() {   # fast_ok <name> <off> <on>
     if [ "$(grep -c '^t[0-9]' "$2")" = 400 ] && diff -q <(grep '^t' "$2") <(grep '^t' "$3") >/dev/null &&
@@ -128,6 +128,12 @@ for s in 1 2 3 4 5 6 8 10; do  # 8 and 10: stepping back is the only thing the p
     done; [ $s = 4 ] && wait
 done; wait
 for s in 1 2 3 4 5 6 8 10; do fast_ok "fast edits, map $s" "$WORK/fast${s}0.txt" "$WORK/fast${s}1.txt"; done
+# on by default, off with an arrowmods.nofast file
+for r in 0 1; do
+    mkdir -p "$WORK/fs$r"; cp -r "$WORK/green/mods" "$WORK/fs$r/"; [ $r = 0 ] && : > "$WORK/fs$r/arrowmods.nofast"
+    (unset ARROWMODS_FAST; lin "$WORK/fs$r" AM_EXTRA=1 AM_MAPBENCH=1 AM_MAP="$WORK/fast1.cells" AM_TRACE=400 AM_SEED=1 AM_EDITS=5) > "$WORK/fs$r.txt"
+done
+fast_ok "fast edits: on by default, arrowmods.nofast" "$WORK/fs0.txt" "$WORK/fs1.txt"
 # lock: the lock mod with every game type and with movers, other locks and an empty cell
 lin "$WORK/rp" AM_EXTRA=1 AM_LOCK=1 | clean > "$WORK/lock.txt"; check lock "$WORK/lock.txt"
 # sandbox: escapes logged by the test mods, plus the untrusted native plugin (same e_native)
