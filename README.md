@@ -1,6 +1,6 @@
 # arrowmods: developer notes
 
-**arrowmods 2.7** (not released yet: loop replay, `replay` type flag, `arrows.memory`. 2.6: much faster per-tick simulation for maps with many mod arrows, opt-in `tick_powered` type flag; see CHANGELOG.md. 2.5: 15 glow colours, lamp menu, white lamps. 2.4: up to 5120 mod arrow types through variants, toolbar mod pages; see CHANGELOG.md. 2.3: glow = any signal colour 0..255; 2.2: script mods sandboxed, native plugins need arrowmods-trust.txt). Contract: API.md. Mod author guide: src/mods/README.md.
+**arrowmods 2.7** (loop replay, fast edits, `arrows.lock`, `arrows.cell`, `replay` and `watch` type flags, `arrows.memory`, mod pack. 2.6: much faster per-tick simulation for maps with many mod arrows, opt-in `tick_powered` type flag; see CHANGELOG.md. 2.5: 15 glow colours, lamp menu, white lamps. 2.4: up to 5120 mod arrow types through variants, toolbar mod pages; see CHANGELOG.md. 2.3: glow = any signal colour 0..255; 2.2: script mods sandboxed, native plugins need arrowmods-trust.txt). Contract: API.md. Mod author guide: src/mods/README.md.
 C++ kit: sdk/cpp. Python example: sdk/python.
 Tests: `cd src && tests/run.sh` (add `--win` for the Windows build under Wine, `--update` to
 re-record expected output after checking the diff).
@@ -34,6 +34,8 @@ only works on a machine set up that way.
   claims, late phase).
 - Loop replay (src/am_replay.h, 2.7): records one lap of a looping machine and then queues the recorded
   edits while every tick still checks out; the game's own tick always runs.
+- Fast edits (src/am_fast.h, 2.7): turns, mirrors and swaps by mods change the one cell in the game's data; the
+  game would rewire whole chunks. src/am_time.h logs where a step's time goes (`arrowmods.timing` file).
 - Power sources for managed arrows: normal signals, direct input (key bindings, key mode;
   hook on add_incoming_signal) and projectiles (hook on projectile_incoming, `hit` flag).
 - Main menu: the build label gets "arrowmods 2.7: N mods[, N failed, see log]".

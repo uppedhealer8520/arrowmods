@@ -1,6 +1,17 @@
 # Changelog
 
-## 2.7 (not released yet)
+## 2.7 (2026-12-30)
+
+- Speed, compared with 2.6 on a test bench (undo history recording on, as in the game):
+
+  | Map | 2.6 | 2.7 | 2.7 while the machine loops |
+  |---|---|---|---|
+  | 2,925 green arrows, mostly turns, mirrors and swaps | 435 ticks/s | 1,310 (3x) | 3,230 (7.4x) |
+  | 10,000 green pistons | 290 ticks/s | 400 (1.4x) | 775 (2.7x) |
+  | No mod arrows | | the same | |
+
+  The full game also draws and keeps undo history, so it runs slower than the bench. The first map runs at
+  about 1,500 ticks per second in the real game.
 
 - Loop replay: when a machine with green arrows goes round in a loop, arrowmods records one lap and
   then repeats its edits instead of working them out again. Every tick is checked first, and anything
@@ -16,8 +27,7 @@
   sending into it again. Now arrowmods changes just that arrow instead. Turn it off with a file called
   `arrowmods.nofast` next to the DLL. Tests give the same map after every tick, and
   the same list of changes for "Undo mechanism changes" (M). On a map with about 1,180 such edits per tick,
-  the game's own part of a tick drops from about 0.45 to 0.05 ms (test bench). The full game gains less in total: it
-  also spends time on undo history and between ticks, which this does not change. Edits next to special arrows
+  the game's own part of a tick drops from 0.64 to 0.06 ms in the real game. Edits next to special arrows
   (delay, detector, pistons...) and pushes still go through the game.
 - For Lua mods: `arrows.cell(x, y)` reads a cell without making a table, and `watch = "back"` skips a type's
   `late` while the arrow is unlit and the cell behind it stays the same (API.md). The green arrows use both.
@@ -27,8 +37,8 @@
 - The extra mods are now a separate download, the mod pack: `notgates`, `spreader`, `copier`, `mover`
   and the new `lock` (an arrow that freezes the one in front while powered).
 
-- Maps with mod arrows tick about 1.3 to 1.4x faster than 2.6 (measured on two real maps, one with
-  2,925 mod arrows). Mods behave as before: the state after every tick is the same as in 2.6.
+- Even without replay and fast edits, maps with mod arrows tick about 1.3 to 1.4x faster than 2.6 (measured on
+  two real maps, one with 2,925 mod arrows). Mods behave as before: the state after every tick is the same as in 2.6.
   - The green arrows mod no longer builds text every tick in the Update detector.
   - Finding powered arrows skips cells with no lit neighbour and tests send rules as bit masks.
   - Arrows with nothing to do in a pass are skipped, and edits that would change nothing are not made.
