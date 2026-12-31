@@ -18,11 +18,24 @@ static void put(int x, int y, int type, int rot) {   // type may be a logical ID
     g_set_rot(M, x, y, rot, 0);
     if (type >= AM_NTYPES) g_set_extra(M, x, y, L_var(type) << 8, 0);
 }
+static uint64_t rec_changes;
 static void step(void) {
     struct { size_t cap; void *ptr; size_t len; } stats = { 0, (void *)4, 0 };
     static int ut = -1;                         // AM_UT=1, 2: the game's other two copies of update_tick
     if (ut < 0) ut = getenv("AM_UT") ? atoi(getenv("AM_UT")) % 3 : 0;
+    static int rec = -1;                        // AM_RECORD=1 (Linux addresses): record changes for undo during the tick, as the game always does
+    if (rec < 0) rec = getenv("AM_RECORD") != NULL;
+#ifndef _WIN32
+    if (rec) memcpy((uint8_t *)M + MF_HIST2, (void *)(base + 0x54204e8), 32);   // an empty change list (GameScene::begin_construction_recording)
+#endif
     ((fn6)(base + FN[F_UT0 + ut].va))(M, &stats, 0, 0, 0, 0);
+#ifndef _WIN32
+    if (rec) {                                  // GameMap::finish_structural_changes
+        struct { size_t cap; void *ptr; size_t len; } ch = {0};
+        ((void (*)(void *, void *))(base + 0x487a770))(&ch, M);
+        rec_changes += ch.len; if (ch.cap) free(ch.ptr);
+    }
+#endif
 }
 static void show(int t, const int (*c)[2], int n) {
     printf("t%-3d", t);

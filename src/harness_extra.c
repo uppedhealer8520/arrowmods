@@ -953,6 +953,7 @@ static void mapbench(void) {
     prof_run(0);
     map_hash(&lit);
     printf("cells %zu mod %d lit %d | tick %.1f us: game %.1f (%.0f%%) mods %.1f | %.0f TPS\n", cells, mods, lit, us, game, 100 * game / us, us - game, 1e6 / us);
+    printf("fast edits %llu, left to the game %llu, recorded changes %llu, ticks replayed %llu\n", (unsigned long long)fast_done, (unsigned long long)fast_slow, (unsigned long long)rec_changes, (unsigned long long)rp_total);
     printf("types:"); for (int t = 1; t < 256; t++) if (hist[t] && (t > 34 || (t >= 22 && t <= 33))) printf(" %d:%d", t, hist[t]); printf("\n");
 }
 
