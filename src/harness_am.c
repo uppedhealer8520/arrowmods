@@ -18,24 +18,30 @@ static void put(int x, int y, int type, int rot) {   // type may be a logical ID
     g_set_rot(M, x, y, rot, 0);
     if (type >= AM_NTYPES) g_set_extra(M, x, y, L_var(type) << 8, 0);
 }
-static uint64_t rec_changes;
+static uint64_t rec_changes, rec_hash;   // changes recorded in total; checksum of the last tick's
 static void step(void) {
     struct { size_t cap; void *ptr; size_t len; } stats = { 0, (void *)4, 0 };
     static int ut = -1;                         // AM_UT=1, 2: the game's other two copies of update_tick
     if (ut < 0) ut = getenv("AM_UT") ? atoi(getenv("AM_UT")) % 3 : 0;
-    static int rec = -1;                        // AM_RECORD=1 (Linux addresses): record changes for undo during the tick, as the game always does
-    if (rec < 0) rec = getenv("AM_RECORD") != NULL;
-#ifndef _WIN32
-    if (rec) memcpy((uint8_t *)M + MF_HIST2, (void *)(base + 0x54204e8), 32);   // an empty change list (GameScene::begin_construction_recording)
-#endif
+    static int rec = -1;                        // AM_RECORD=1: record changes for undo during the tick, as the game always does
+    static uint8_t none[16] __attribute__((aligned(16)));   // an empty hash table
+    if (rec < 0) { rec = getenv("AM_RECORD") != NULL; memset(none, 0xff, 16); }
+    if (rec) { memset((uint8_t *)M + MF_HIST2, 0, 32); *(void **)((uint8_t *)M + MF_HIST2) = none; }   // GameScene::begin_construction_recording
     ((fn6)(base + FN[F_UT0 + ut].va))(M, &stats, 0, 0, 0, 0);
-#ifndef _WIN32
-    if (rec) {                                  // GameMap::finish_structural_changes
-        struct { size_t cap; void *ptr; size_t len; } ch = {0};
-        ((void (*)(void *, void *))(base + 0x487a770))(&ch, M);
-        rec_changes += ch.len; if (ch.cap) free(ch.ptr);
-    }
+    if (rec) {                                  // what M would undo
+        struct { size_t cap; uint8_t *ptr; size_t len; } ch = {0};
+        ((void (*)(void *, void *))(base + FN[F_CHANGES].va))(&ch, M);
+        rec_changes += ch.len; rec_hash = 0;
+        for (size_t i = 0; i < ch.len; i++) {   // x, y, the cell before and after; two padding bytes left out
+            uint64_t q[3]; memcpy(q, ch.ptr + i * 24, 24);
+            rec_hash += mix64(mix64(mix64(q[0]) + (q[1] & 0x00ff00ffffffffffull)) + q[2]);
+        }
+#ifdef _WIN32
+        if (ch.cap) HeapFree(GetProcessHeap(), 0, ch.ptr);
+#else
+        if (ch.cap) free(ch.ptr);
 #endif
+    }
 }
 static void show(int t, const int (*c)[2], int n) {
     printf("t%-3d", t);

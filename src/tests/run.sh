@@ -114,7 +114,7 @@ for ut in 0 1 2; do
     replay_ok "replay hard, tick $ut" "$WORK/rph${ut}on.txt" "$WORK/rph${ut}off.txt" 4000
 done
 # fast: fast edits off and on must give the same map after every tick and redraw the same
-# chunks, with a player clicking, undoing, pasting, restarting and stepping back in between
+# chunks, and record the same changes for undo (M), with a player clicking, undoing, pasting, restarting and stepping back in between
 fast_ok() {   # fast_ok <name> <off> <on>
     if [ "$(grep -c '^t[0-9]' "$2")" = 400 ] && diff -q <(grep '^t' "$2") <(grep '^t' "$3") >/dev/null &&
        [ "$(sed -n 's/.*fast edits \([0-9]*\),.*/\1/p' "$3")" -gt 5000 ] && grep -q 'fast edits 0,' "$2"; then echo "ok    $1"
@@ -126,9 +126,10 @@ for s in 1 2 3 4 5 6 8 10; do  # 8 and 10: stepping back is the only thing the p
     for r in 0 1; do
         mkdir -p "$WORK/fa$s$r"; cp -r "$WORK/green/mods" "$WORK/fa$s$r/"
         lin "$WORK/fa$s$r" AM_EXTRA=1 AM_MAPBENCH=1 AM_MAP="$WORK/fast$s.cells" AM_TRACE=400 AM_SEED=$s AM_UT=$((s % 3)) \
-            AM_PLAYER=1 $how AM_FRAME=9 ARROWMODS_FAST=$r > "$WORK/fast$s$r.txt" &
+            AM_PLAYER=1 $how AM_FRAME=9 AM_RECORD=1 ARROWMODS_FAST=$r > "$WORK/fast$s$r.txt" &
     done; [ $s = 4 ] && wait
 done; wait
+grep -q "^tundo" "$WORK/fast41.txt" || { echo "FAIL  nothing recorded for undo"; fail=1; }
 for s in 1 2 3 4 5 6 8 10; do fast_ok "fast edits, map $s" "$WORK/fast${s}0.txt" "$WORK/fast${s}1.txt"; done
 # on by default, off with an arrowmods.nofast file
 for r in 0 1; do
@@ -160,7 +161,7 @@ lin "$WORK/cell" AM_EXTRA=1 AM_MAPBENCH=1 AM_MAP="$WORK/fast1.cells" AM_TRACE=10
 grep -q "cell: arrows true, empty cells true, wrong 0" "$WORK/cell/arrowmods.log" && echo "ok    arrows.cell" || { echo "FAIL  arrows.cell"; grep cell "$WORK/cell/arrowmods.log" | head -4; fail=1; }
 # timing: off by default; with arrowmods.timing all seven functions are hooked and the log gets its line
 timing_ok() {   # timing_ok <name> <log>
-    if grep -q "^timing is on" "$2" && grep -qE "^timing: [1-9][0-9]* steps/s, .* [1-9][0-9]* mod edits per step \| us per step: total [1-9]" "$2"; then echo "ok    $1"
+    if grep -q "^timing is on" "$2" && grep -qE "^timing: [1-9][0-9]* steps/s, .* [1-9][0-9]* mod edits per step \([1-9][0-9]* fast\) \| us per step: total [1-9]" "$2"; then echo "ok    $1"
     else echo "FAIL  $1"; grep timing "$2" | head -4; fail=1; fi
 }
 mkdir -p "$WORK/tm"; cp -r "$WORK/green/mods" "$WORK/tm/"; : > "$WORK/tm/arrowmods.timing"
@@ -203,8 +204,9 @@ if [ $win = 1 ]; then
     winrun "$WORK/rp/mods" "$WORK/w_lock.txt" AM_EXTRA=1 AM_LOCK=1
     winrun "$WORK/rp/mods" "$WORK/w_rp.txt" AM_EXTRA=1 AM_REPLAY=1
     replay_ok "win replay (== Linux, replay off)" "$WORK/w_rp.txt" "$WORK/rp_off.txt"
-    for r in 0 1; do winrun "$WORK/green/mods" "$WORK/w_fast$r.txt" AM_EXTRA=1 AM_MAPBENCH=1 AM_MAP="$WORK/fast4.cells" AM_TRACE=400 AM_SEED=4 AM_EDITS=5 AM_FRAME=9 ARROWMODS_FAST=$r; done
+    for r in 0 1; do winrun "$WORK/green/mods" "$WORK/w_fast$r.txt" AM_EXTRA=1 AM_MAPBENCH=1 AM_MAP="$WORK/fast4.cells" AM_TRACE=400 AM_SEED=4 AM_EDITS=5 AM_FRAME=9 AM_RECORD=1 ARROWMODS_FAST=$r; done
     winrun "$WORK/green/mods" "$WORK/w_tm.txt" AM_EXTRA=1 AM_MAPBENCH=1 AM_TIME=1 AM_MAP="$WORK/fast4.cells" ARROWMODS_TIMING=1; timing_ok "win timing" "$WORK/win/arrowmods.log"
+    grep -q "^tundo" "$WORK/w_fast1.txt" || { echo "FAIL  win: nothing recorded for undo"; fail=1; }
     fast_ok "win fast edits" "$WORK/w_fast0.txt" "$WORK/w_fast1.txt"
     for s in main extra api2 inputs many lock; do
         if diff -q "$WORK/$s.txt" "$WORK/w_$s.txt" >/dev/null; then echo "ok    win $s (== Linux)"

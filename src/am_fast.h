@@ -5,8 +5,11 @@
 // tick. Here the same edit (turn, mirror, swap) is made directly in the game's data, for just the cell:
 //   1. take back what the cell is sending       2. change the cell record and its cached copies
 //   3. work out its targets again               4. queue the cell, so the next tick looks at it
-// Only plain cases are handled: normal and source arrows, with only ordinary types in reach and no history
-// recording running. Everything else goes through the game's own functions as before.
+// Only plain cases are handled: normal and source arrows, with only ordinary types in reach and no step-back
+// history being recorded. Everything else goes through the game's own functions as before.
+//
+// The game records what every tick changes, for "Undo mechanism changes" (M). Its setters tell that
+// recorder about a cell before changing it, and so does fast_edit.
 //
 // One side effect of the game's rebuild has to be kept: it looks at every cell of the chunk, and of the 8
 // chunks around it, again. That only matters for cells put out from outside (a click, a mod, a step back), which the game otherwise
@@ -29,8 +32,8 @@ static uint64_t fast_done, fast_slow;   // edits made here / left to the game
 #define MF_REDRAW  0x48           // Vec<Rc<Chunk>>: chunks to draw again
 #define MF_EDITS   0x3e8          // u64, counts edits
 #define MF_STRUCT  0x3f0          // u64, a new number from the game's counter for each change: snapshots compare it
-#define MF_HIST1   0x3f8          // history recorders: nonzero while recording
-#define MF_HIST2   0x428
+#define MF_HIST1   0x3f8          // recorder for stepping back: nonzero while recording
+#define MF_HIST2   0x428          // recorder for undo: the game has it on during every tick
 #define MF_NETREV  0x458
 #define MF_ROUND   0x478          // u32, which MF_AWAKE list is being filled
 #define MF_NOREV   0x481          // bool: MF_STRUCT is being kept (inside restore_snapshot)
@@ -204,7 +207,7 @@ static void fast_begin(MapSt *m) {
 // Can this cell be edited here? Its chunk and index, or NULL.
 #define FAST_TYPES (1ull << 1 | 1ull << 2 | 1ull << 32 | 0x3full << 36)   // normal, source, the green arrows
 static uint8_t *fast_cell(uint8_t *mp, int32_t x, int32_t y, int *idx) {
-    if (F8(mp, MAP_REBUILD) || F64(mp, MF_HIST1) || F64(mp, MF_HIST2) || F8(mp, MF_NOREV)) return NULL;
+    if (F8(mp, MAP_REBUILD) || F64(mp, MF_HIST1) || F8(mp, MF_NOREV)) return NULL;
     uint8_t *r = rec_at(mp, x, y);
     if (!r || (r[R_TYPE] != 1 && r[R_TYPE] != 2) || r[10] != 1) return NULL;
     int lx = x & 15, ly = y & 15, i = ly * 16 + lx;
@@ -277,6 +280,9 @@ static void fast_write(MapSt *m, uint8_t *c, int i, int32_t x, int32_t y, const 
     F64(mp, MF_STRUCT) = __atomic_fetch_add((uint64_t *)(base + VA_MAPREV), 1, __ATOMIC_SEQ_CST);   // as the game does; steps back compare it and MF_EDITS
     if (!F8(c, CF_INDRAW) && fast_room(mp + MF_REDRAW)) { F8(c, CF_INDRAW) = 1; F64(c, 0)++; fast_push(mp + MF_REDRAW, (uint64_t)(uintptr_t)c); }
 }
+static void fast_record(uint8_t *mp, uint8_t *c, int i) {      // tell the undo recorder, before the change
+    if (F64(mp, MF_HIST2)) ((void (*)(void *, void *, uint64_t))(base + FN[F_RECORD].va))(mp + MF_HIST2, c, (uint64_t)i);
+}
 // Make a queued edit here if possible. 0: the game has to do it.
 static int fast_edit(MapSt *m, const Edit *e) {
     int i, j; uint8_t *mp = m->map, *a, *b;
@@ -286,13 +292,14 @@ static int fast_edit(MapSt *m, const Edit *e) {
     if (e->op == Q_SWAP) {
         if (!(b = fast_cell(mp, e->a, e->b, &j))) { fast_slow++; return 0; }
         Cell q = read_cell(mp, e->a, e->b);
+        fast_record(mp, a, i); fast_record(mp, b, j);
         F8(a, CF_HELD + i) = 0; F8(b, CF_HELD + j) = 0;
         fast_write(m, b, j, e->a, e->b, &p);
         fast_write(m, a, i, e->x, e->y, &q);
     } else {
         Cell n = p;
         if (e->op == Q_ROT) n.rot = (uint8_t)(e->a & 3); else n.flip = e->a != 0;
-        if (n.rot != p.rot || n.flip != p.flip) fast_write(m, a, i, e->x, e->y, &n);
+        if (n.rot != p.rot || n.flip != p.flip) { fast_record(mp, a, i); fast_write(m, a, i, e->x, e->y, &n); }
     }
     fast_done++;
     return 1;

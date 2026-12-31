@@ -11,33 +11,33 @@ static const struct { int fn; const char *name; } TM[TM_COUNT] = {
 };
 static int tm_on;
 static fn6 tm_orig[TM_COUNT];
-static uint64_t tm_ns[TM_COUNT], tm_game, tm_mods, tm_edits, tm_steps, tm_t0, tm_gap, tm_end;
+static uint64_t tm_ns[TM_COUNT], tm_game, tm_mods, tm_edits, tm_fast, tm_steps, tm_t0, tm_gap, tm_end;
 static int tm_depth, tm_predicting;            // inside a step; inside the prediction, which may tick a copy of the map
 
 static void tm_report(uint64_t now) {
     double s = (now - tm_t0) / 1e9, n = tm_steps * 1000.0;
     #define US(v) ((v) / n)
     uint64_t known = tm_game + tm_mods + tm_ns[TM_SNAP] + tm_ns[TM_PREDICT] + tm_ns[TM_BACK] + tm_ns[TM_UNDO];
-    logf_("timing: %.0f steps/s, %.0f frames/s, %.0f mod edits per step | us per step: total %.0f = game tick %.0f + mods %.0f + map snapshot %.0f + "
+    logf_("timing: %.0f steps/s, %.0f frames/s, %.0f mod edits per step (%.0f fast) | us per step: total %.0f = game tick %.0f + mods %.0f + map snapshot %.0f + "
           "prediction %.0f + step back history %.0f + undo history %.0f (changes %.0f, record %.0f) + rest %.0f | between steps %.0f\n",
-          tm_steps / s, tm_frames / s, (double)tm_edits / tm_steps, US(tm_ns[TM_STEP]), US(tm_game), US(tm_mods), US(tm_ns[TM_SNAP]),
+          tm_steps / s, tm_frames / s, (double)tm_edits / tm_steps, (double)tm_fast / tm_steps, US(tm_ns[TM_STEP]), US(tm_game), US(tm_mods), US(tm_ns[TM_SNAP]),
           US(tm_ns[TM_PREDICT]), US(tm_ns[TM_BACK]), US(tm_ns[TM_UNDO]), US(tm_ns[TM_COLLECT]), US(tm_ns[TM_MERGE]),
           US(tm_ns[TM_STEP] > known ? tm_ns[TM_STEP] - known : 0), US(tm_gap));
     #undef US
     memset(tm_ns, 0, sizeof tm_ns);
-    tm_game = tm_mods = tm_edits = tm_steps = tm_frames = tm_gap = 0; tm_t0 = now;
+    tm_game = tm_mods = tm_edits = tm_fast = tm_steps = tm_frames = tm_gap = 0; tm_t0 = now;
 }
 static void *tm_step(void *a, void *b, void *c, void *d, void *e, void *f) {
     uint64_t t = now_ns();
     if (!tm_t0 || t - tm_end > 1000000000ull) {            // the first step, or the first after a pause: start over
         memset(tm_ns, 0, sizeof tm_ns);
-        tm_game = tm_mods = tm_edits = tm_steps = tm_frames = tm_gap = 0; tm_t0 = t;
+        tm_game = tm_mods = tm_edits = tm_fast = tm_steps = tm_frames = tm_gap = 0; tm_t0 = t;
     } else tm_gap += t - tm_end;
     tm_depth++;
-    uint64_t ed = edits_total;
+    uint64_t ed = edits_total, fa = fast_done;
     void *r = tm_orig[TM_STEP](a, b, c, d, e, f);
     tm_depth--;
-    tm_end = now_ns(); tm_ns[TM_STEP] += tm_end - t; tm_steps++; tm_edits += edits_total - ed;
+    tm_end = now_ns(); tm_ns[TM_STEP] += tm_end - t; tm_steps++; tm_edits += edits_total - ed; tm_fast += fast_done - fa;
     if (tm_end - tm_t0 > 5000000000ull) tm_report(tm_end);
     return r;
 }

@@ -746,9 +746,10 @@ static void maptrace(int n) {
             for (size_t i = 0; i < map_ncells; i++) { uint8_t *r = rec_at(M, map_cells[i][0], map_cells[i][1]); int k = (map_cells[i][1] & 15) * 16 + (map_cells[i][0] & 15); uint8_t *c = r ? r - CH_CELLS - k * 12 : NULL;
                 if (r) fprintf(stderr, "t%d (%d,%d) type %d rot %d flip %d signal %d in %d sent %d\n", t, map_cells[i][0], map_cells[i][1], r[2], r[3], r[8], r[4], c[CF_COUNT + k], F16(c, CF_SEND_P + k * 2) != 0xffff); }
         uint64_t h = map_hash(&lit); printf("t%d %016llx lit %d\n", t, (unsigned long long)h, lit);
+        if (rec_changes) printf("tundo %016llx\n", (unsigned long long)rec_hash);
     }
-    printf("replayed %llu of %d ticks, fast edits %llu, left to the game %llu, steps back %d of %d, late calls skipped %llu\n", (unsigned long long)rp_total, n,
-            (unsigned long long)fast_done, (unsigned long long)fast_slow, back_done, back_asked, (unsigned long long)watch_skips);
+    printf("replayed %llu of %d ticks, fast edits %llu, left to the game %llu, steps back %d of %d, recorded changes %llu, late calls skipped %llu\n", (unsigned long long)rp_total, n,
+            (unsigned long long)fast_done, (unsigned long long)fast_slow, back_done, back_asked, (unsigned long long)rec_changes, (unsigned long long)watch_skips);
 }
 // AM_SIGDUMP=file (may be a pipe): tick AM_MAP AM_TRACE times and write what changed, for comparing with
 // another engine. Per tick: number of buttons pressed before it, their indexes (+ 1<<30: held, not clicked), number of arrows whose
